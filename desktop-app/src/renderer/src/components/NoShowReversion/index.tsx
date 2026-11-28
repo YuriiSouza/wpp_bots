@@ -1001,18 +1001,28 @@ function SemMotoristaPanel({ routes, queueDrivers, registry, alreadyRoutedIds, d
     const todo = allSem.filter(r => plan.has(r.id))
     if (!todo.length) return
     setBusy(true); setStopMsg(null)
-    let fails = 0
+    let pending: { r: typeof todo[number]; d: ManualPick }[] = []
     for (const r of todo) {
       const d = plan.get(r.id)!
       const res = await onAssign(r, d)
       setLog(prev => [{ atId: r.atId, cluster: r.cluster, driverId: d.driverId, name: d.name, ok: res.ok, msg: res.msg }, ...prev])
-      if (res.ok) { fails = 0; setPicks(prev => { const n = new Map(prev); n.delete(r.id); return n }); continue }
-      fails++
-      if (/login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(res.msg) || fails >= 2) {
-        setStopMsg(`Parei para não perder o resto: ${res.msg}. Atualize o cURL do SPX e clique de novo — só o que faltou será enviado.`)
-        break
-      }
+      if (res.ok) setPicks(prev => { const n = new Map(prev); n.delete(r.id); return n })
+      else pending.push({ r, d })
     }
+    // Retentativas automáticas no final: até 3 rodadas só com as que falharam
+    for (let round = 1; round <= 3 && pending.length; round++) {
+      setStopMsg(`↻ Tentando de novo as que falharam — rodada ${round}/3 (${pending.length})…`)
+      await new Promise(res => setTimeout(res, 1500 * round))
+      const still: typeof pending = []
+      for (const { r, d } of pending) {
+        const res = await onAssign(r, d)
+        setLog(prev => [{ atId: r.atId, cluster: r.cluster, driverId: d.driverId, name: d.name, ok: res.ok, msg: res.ok ? `ok na ${round}ª nova tentativa` : res.msg }, ...prev])
+        if (res.ok) setPicks(prev => { const n = new Map(prev); n.delete(r.id); return n })
+        else still.push({ r, d })
+      }
+      pending = still
+    }
+    setStopMsg(pending.length ? `${pending.length} continuam com erro depois de 3 novas tentativas. Se for a sessão do SPX, atualize o cURL e use ↻ Repetir as que falharam.` : null)
     setBusy(false)
   }
 
@@ -1053,7 +1063,7 @@ function SemMotoristaPanel({ routes, queueDrivers, registry, alreadyRoutedIds, d
             <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>Rotas sem motorista ({allSem.length}) · {plan.size} com sugestão</span>
             <Btn onClick={() => void assignAll()} disabled={busy || plan.size === 0}>{busy ? '⏳ Atribuindo...' : `✦ Atribuir todas (${plan.size})`}</Btn>
           </div>
-          {stopMsg && <p style={{ margin: '0 0 8px', fontSize: 12, color: '#f87171' }}>{stopMsg}</p>}
+          {stopMsg && <p style={{ margin: '0 0 8px', fontSize: 12, color: stopMsg.startsWith('↻') ? '#fbbf24' : '#f87171' }}>{stopMsg}</p>}
           <input placeholder="Buscar AT, cluster ou gaiola..." value={routeQ} onChange={e => setRouteQ(e.target.value)}
             style={{ width: '100%', boxSizing: 'border-box', background: '#0f1117', border: '1px solid #2d3048', borderRadius: 6, padding: '6px 10px', color: '#e2e8f0', fontSize: 12, marginBottom: 8 }} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 520, overflow: 'auto' }}>
@@ -1906,7 +1916,15 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
     setFioStopped('')
     const results: { atId: string; driverId: string; name: string; spxOk?: boolean; spxMsg?: string }[] = []
     const applied = new Map<string, LocalDriver>()
-    let failStreak = 0
+    const markOk = (atId: string, driver: LocalDriver) => {
+      applied.set(atId, driver)
+      setRoutesState(prev => prev.map(r => r.atId === atId
+        ? { ...r, status: 'ATRIBUIDA' as const, assignedDriverId: driver.driverId, assignedDriverName: driver.name }
+        : r
+      ))
+    }
+    // 1ª passada: envia tudo; o que falhar fica guardado (não para no erro)
+    let pending: [string, LocalDriver][] = []
     for (const [atId, driver] of fiorino.assignments) {
       let spxOk: boolean | undefined
       let spxMsg: string | undefined
@@ -1917,23 +1935,26 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
       }
       results.push({ atId, driverId: driver.driverId, name: driver.name, spxOk, spxMsg })
       setFioResults([...results])
-      if (spxOk === false) {
-        // Falhou no SPX: a rota continua disponível e o motorista continua na fila para tentar de novo
-        failStreak++
-        const sessionLike = /login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(spxMsg ?? '')
-        if (sessionLike || failStreak >= 2) {
-          setFioStopped(`Parei para não perder o resto: ${spxMsg}. Atualize o cURL do SPX e clique em Atribuir de novo — só o que faltou será enviado.`)
-          break
-        }
-        continue
-      }
-      failStreak = 0
-      applied.set(atId, driver)
-      setRoutesState(prev => prev.map(r => r.atId === atId
-        ? { ...r, status: 'ATRIBUIDA' as const, assignedDriverId: driver.driverId, assignedDriverName: driver.name }
-        : r
-      ))
+      if (spxOk === false) { pending.push([atId, driver]); continue }
+      markOk(atId, driver)
     }
+    // Retentativas automáticas no final: até 3 rodadas só com as que falharam
+    for (let round = 1; round <= 3 && pending.length; round++) {
+      setFioStopped(`↻ Tentando de novo as que falharam — rodada ${round}/3 (${pending.length})…`)
+      await new Promise(r => setTimeout(r, 1500 * round))
+      const still: [string, LocalDriver][] = []
+      for (const [atId, driver] of pending) {
+        const res = await spxReassign(driver.driverId, atId)
+        const idx = results.findIndex(x => x.atId === atId)
+        results[idx] = { ...results[idx], spxOk: res.ok, spxMsg: res.ok ? `ok na ${round}ª nova tentativa` : res.message }
+        setFioResults([...results])
+        if (res.ok) markOk(atId, driver); else still.push([atId, driver])
+      }
+      pending = still
+    }
+    setFioStopped(pending.length
+      ? `${pending.length} continuam com erro depois de 3 novas tentativas. ${/login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(results.find(x => x.spxOk === false)?.spxMsg ?? '') ? 'Parece a sessão do SPX: atualize o cURL e ' : ''}Use ↻ Repetir as que falharam.`
+      : '')
     if (applied.size) {
       const current = routeStore.get(selectedDay, selectedShift) ?? routes
       setRoutes(current.map(r => {
@@ -2811,7 +2832,7 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
                       style={{ background: 'transparent', border: '1px solid #2d3048', color: '#cbd5e1', borderRadius: 6, padding: '3px 10px', fontSize: 11, cursor: 'pointer' }}>↩ Desfazer no app ({fioLastBatch.atIds.length})</button>
                   )}
                 </div>
-                {fioStopped && <p style={{ margin: '0 0 6px', fontSize: 11, color: '#f87171' }}>⛔ {fioStopped}</p>}
+                {fioStopped && <p style={{ margin: '0 0 6px', fontSize: 11, color: fioStopped.startsWith('↻') ? '#fbbf24' : '#f87171' }}>{fioStopped.startsWith('↻') ? '' : '⛔ '}{fioStopped}</p>}
                 {fioResults?.some(r => r.spxOk === false) && (
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '0 0 6px' }}>
                     <Btn variant="danger" onClick={() => void handleFioAssign()} disabled={fioAssigning}>{fioAssigning ? '⏳ Repetindo...' : `↻ Repetir as que falharam (${fioResults.filter(r => r.spxOk === false).length})`}</Btn>

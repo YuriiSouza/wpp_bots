@@ -1916,15 +1916,7 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
     setFioStopped('')
     const results: { atId: string; driverId: string; name: string; spxOk?: boolean; spxMsg?: string }[] = []
     const applied = new Map<string, LocalDriver>()
-    const markOk = (atId: string, driver: LocalDriver) => {
-      applied.set(atId, driver)
-      setRoutesState(prev => prev.map(r => r.atId === atId
-        ? { ...r, status: 'ATRIBUIDA' as const, assignedDriverId: driver.driverId, assignedDriverName: driver.name }
-        : r
-      ))
-    }
-    // 1ª passada: envia tudo; o que falhar fica guardado (não para no erro)
-    let pending: [string, LocalDriver][] = []
+    let failStreak = 0
     for (const [atId, driver] of fiorino.assignments) {
       let spxOk: boolean | undefined
       let spxMsg: string | undefined
@@ -1935,26 +1927,23 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
       }
       results.push({ atId, driverId: driver.driverId, name: driver.name, spxOk, spxMsg })
       setFioResults([...results])
-      if (spxOk === false) { pending.push([atId, driver]); continue }
-      markOk(atId, driver)
-    }
-    // Retentativas automáticas no final: até 3 rodadas só com as que falharam
-    for (let round = 1; round <= 3 && pending.length; round++) {
-      setFioStopped(`↻ Tentando de novo as que falharam — rodada ${round}/3 (${pending.length})…`)
-      await new Promise(r => setTimeout(r, 1500 * round))
-      const still: [string, LocalDriver][] = []
-      for (const [atId, driver] of pending) {
-        const res = await spxReassign(driver.driverId, atId)
-        const idx = results.findIndex(x => x.atId === atId)
-        results[idx] = { ...results[idx], spxOk: res.ok, spxMsg: res.ok ? `ok na ${round}ª nova tentativa` : res.message }
-        setFioResults([...results])
-        if (res.ok) markOk(atId, driver); else still.push([atId, driver])
+      if (spxOk === false) {
+        // Falhou no SPX: a rota continua disponível e o motorista continua na fila para tentar de novo
+        failStreak++
+        const sessionLike = /login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(spxMsg ?? '')
+        if (sessionLike || failStreak >= 2) {
+          setFioStopped(`Parei para não perder o resto: ${spxMsg}. Atualize o cURL do SPX e clique em Atribuir de novo — só o que faltou será enviado.`)
+          break
+        }
+        continue
       }
-      pending = still
+      failStreak = 0
+      applied.set(atId, driver)
+      setRoutesState(prev => prev.map(r => r.atId === atId
+        ? { ...r, status: 'ATRIBUIDA' as const, assignedDriverId: driver.driverId, assignedDriverName: driver.name }
+        : r
+      ))
     }
-    setFioStopped(pending.length
-      ? `${pending.length} continuam com erro depois de 3 novas tentativas. ${/login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(results.find(x => x.spxOk === false)?.spxMsg ?? '') ? 'Parece a sessão do SPX: atualize o cURL e ' : ''}Use ↻ Repetir as que falharam.`
-      : '')
     if (applied.size) {
       const current = routeStore.get(selectedDay, selectedShift) ?? routes
       setRoutes(current.map(r => {

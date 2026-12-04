@@ -95,6 +95,14 @@ export default function Config() {
         </Row>
       </Section>
 
+      <Section title="♻ Base de EHA">
+        <T size={12} color={C.muted}>Planilha com a guia “[IR] Base de BRs” (pacotes que não couberam no veículo) e o station usado para filtrar. A conta Google acima precisa ter acesso a ela.</T>
+        <T size={11} bold color={C.muted}>LINK DA PLANILHA DE EHA</T>
+        <Input mono value={cfg.ehaSheetUrl} onChangeText={v => setCfg(p => ({ ...p, ehaSheetUrl: v }))} placeholder="https://docs.google.com/spreadsheets/d/..." />
+        <T size={11} bold color={C.muted}>STATION NAME</T>
+        <Input value={cfg.ehaStation} onChangeText={v => setCfg(p => ({ ...p, ehaStation: v }))} placeholder="Ex.: LM Hub_GO_Anápolis" autoCapitalize="words" />
+      </Section>
+
       <Section title="Horários por turno">
         <T size={12} color={C.muted}>Horários de início dos slots do Work Preference (ex: 05:30) que identificam cada turno. Um por linha ou separados por vírgula.</T>
         {SHIFTS.map(s => (

@@ -1,14 +1,17 @@
 import { diskStore } from './diskStore'
 import { mergeStored } from './syncMerge'
 const CONFIG_KEY = 'spx:sheets-config'
-const EXTRA_KEYS = ['spx_ds_result']
+// spx_ds_result: resultado do DS · local:ds-routes: histórico rota a rota (tela Novatos, também no celular)
+const EXTRA_KEYS = ['spx_ds_result', 'local:ds-routes']
 const SPX_PREFIX = 'spx:'
 // Chaves sincronizadas que ficam em disco (não no localStorage)
 const DISK_SYNCED = ['spx:fwdorder']
 // Chaves que NÃO somam: vale só o relatório mais recente (Pacotes é um retrato do momento)
 // Pacotes das rotas (Calculation Tasks) por dia/turno — também vão para o Sheets
 const CT_PREFIX = 'local:ct:'
-const REPLACE_KEYS = ['spx:fwdorder']
+// local:ds-routes é uma lista por data: o merge por-item deduplicaria por data e perderia rotas,
+// então sincroniza como snapshot inteiro (o PC é quem o gera).
+const REPLACE_KEYS = ['spx:fwdorder', 'local:ds-routes']
 function newest(a: string | null, b: string | null): string | null {
   if (a == null) return b
   if (b == null) return a

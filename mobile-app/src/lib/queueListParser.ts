@@ -19,6 +19,15 @@ export interface QueueEntry {
   letter: string            // "A"
   atId: string
   cluster: string
+  // Campos extras quando a fila vem da API do SPX (spxQueueFetcher), não do CSV
+  situation?: import('./spxQueueFetcher').QueueSituation
+  dock?: string             // mesa ocupada / para a qual foi chamado
+  calledAt?: number         // unix (s) da última chamada do motorista
+  occupiedAt?: number       // unix (s) em que ocupou a mesa (entrada na fila + espera)
+  queueSequence?: number
+  overWaitLimit?: boolean   // o próprio SPX marcou espera acima do limite
+  orderQty?: number
+  plate?: string
 }
 
 export interface QueueParseResult {

@@ -12,7 +12,11 @@ export interface SheetsConfig {
 }
 
 const LOCAL_ONLY = new Set([CONFIG_KEY, 'spx:header', 'spx:credentials'])
-const isSynced = (k: string) => (k.startsWith('spx:') || k === 'spx_ds_result') && !LOCAL_ONLY.has(k)
+// Mantém em paridade com o app do PC (sheetsSync.ts): além de spx:* e spx_ds_result,
+// sincroniza os pacotes das rotas (local:ct:DIA:TURNO) e o histórico de rotas do DS
+// (local:ds-routes, usado pela tela Novatos). O PC é quem produz esses dados.
+const EXTRA_SYNCED = new Set(['spx_ds_result', 'local:ds-routes'])
+const isSynced = (k: string) => !LOCAL_ONLY.has(k) && (k.startsWith('spx:') || k.startsWith('local:ct:') || EXTRA_SYNCED.has(k))
 
 export function getSheetsConfig(): SheetsConfig {
   try {

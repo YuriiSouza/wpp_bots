@@ -67,13 +67,32 @@ export const storage = {
 }
 
 // Shared SPX fetchers call window.electron.ipcRenderer.invoke('spx-post'); on mobile there is no CORS, so plain fetch works.
+// planilhas.ts / fiorinoOverride.ts call 'sheets-request' to read Google Sheets; no main process here, so we fetch
+// directly with the user's OAuth token (same token the sync uses).
 ;(globalThis as unknown as { window: unknown }).window = globalThis
 ;(globalThis as unknown as { electron: unknown }).electron = {
   ipcRenderer: {
-    async invoke(channel: string, arg: { url: string; headers: Record<string, string>; body: string }) {
-      if (channel !== 'spx-post') throw new Error(`Canal não suportado no celular: ${channel}`)
-      const res = await fetch(arg.url, { method: 'POST', headers: arg.headers, body: arg.body })
-      return res.text()
+    async invoke(channel: string, arg: Record<string, unknown>) {
+      if (channel === 'spx-post') {
+        const a = arg as { url: string; headers: Record<string, string>; body: string }
+        const res = await fetch(a.url, { method: 'POST', headers: a.headers, body: a.body })
+        return res.text()
+      }
+      if (channel === 'sheets-request') {
+        const a = arg as { url: string; method?: 'GET' | 'POST' | 'PUT'; body?: unknown }
+        // Dynamic import avoids a circular dependency at module load time.
+        const { getValidAccessToken } = await import('./googleAuth')
+        let token: string
+        try { token = await getValidAccessToken() } catch { throw new Error('NOT_SIGNED_IN') }
+        const method = a.method ?? 'GET'
+        const res = await fetch(a.url, {
+          method,
+          headers: { Authorization: `Bearer ${token}`, ...(method === 'GET' ? {} : { 'Content-Type': 'application/json' }) },
+          body: method === 'GET' || a.body == null ? undefined : JSON.stringify(a.body),
+        })
+        return res.json()
+      }
+      throw new Error(`Canal não suportado no celular: ${channel}`)
     },
   },
 }

@@ -39,6 +39,7 @@ export default function RootLayout() {
           <Stack.Screen name="bloqueados" options={{ title: 'Bloqueados' }} />
           <Stack.Screen name="dados" options={{ title: 'Dados e sincronização' }} />
           <Stack.Screen name="config" options={{ title: 'Configurações' }} />
+          <Stack.Screen name="oauthredirect" options={{ headerShown: false }} />
           <Stack.Screen name="motorista/[id]" options={{ title: 'Motorista' }} />
         </Stack>
       </SyncProvider>

@@ -23,6 +23,31 @@ const DISCOVERY: AuthSession.DiscoveryDocument = {
 
 const RT_KEY = 'google_refresh_token'
 const EMAIL_KEY = 'google_email'
+const PKCE_KEY = 'google_pkce_verifier'
+
+// Cada código de autorização só pode ser trocado uma vez: evita trocar duas vezes
+// (pela tela de retorno e pelo hook) e receber invalid_grant.
+const handledCodes = new Set<string>()
+
+async function exchange(code: string, verifier: string): Promise<string> {
+  const tok = await AuthSession.exchangeCodeAsync(
+    { clientId: ANDROID_CLIENT_ID, code, redirectUri: REDIRECT_URI, extraParams: { code_verifier: verifier } },
+    DISCOVERY,
+  )
+  await saveSession(tok)
+  await SecureStore.deleteItemAsync(PKCE_KEY)
+  return getAuthEmail()
+}
+
+/** Conclui o login a partir da URL de retorno (tela /oauthredirect). */
+export async function completeSignInFromRedirect(code: string): Promise<{ email: string | null; error?: string }> {
+  if (!code || handledCodes.has(code)) return { email: null }
+  handledCodes.add(code)
+  const verifier = await SecureStore.getItemAsync(PKCE_KEY)
+  if (!verifier) return { email: null, error: 'Sessão de login perdida. Toque em Entrar com Google de novo.' }
+  try { return { email: await exchange(code, verifier) } }
+  catch (e) { return { email: null, error: e instanceof Error ? e.message : String(e) } }
+}
 
 let memToken: { token: string; expiresAt: number } | null = null
 
@@ -93,25 +118,26 @@ export function useGoogleSignIn(onDone: (email: string | null, error?: string) =
     DISCOVERY,
   )
 
+  // guarda o verificador do PKCE no aparelho: se o app for reaberto pelo retorno do Google,
+  // a tela /oauthredirect consegue concluir o login sozinha
+  useEffect(() => {
+    if (request?.codeVerifier) void SecureStore.setItemAsync(PKCE_KEY, request.codeVerifier)
+  }, [request?.codeVerifier])
+
   useEffect(() => {
     if (!response) return
     if (response.type === 'success' && request?.codeVerifier) {
-      AuthSession.exchangeCodeAsync(
-        {
-          clientId: ANDROID_CLIENT_ID,
-          code: response.params.code,
-          redirectUri: REDIRECT_URI,
-          extraParams: { code_verifier: request.codeVerifier },
-        },
-        DISCOVERY,
-      )
-        .then(async tok => {
-          await saveSession(tok)
-          onDone(await getAuthEmail())
-        })
+      const code = response.params.code
+      if (!code || handledCodes.has(code)) { void isSignedIn().then(async ok => { if (ok) onDone(await getAuthEmail()) }); return }
+      handledCodes.add(code)
+      exchange(code, request.codeVerifier)
+        .then(email => onDone(email))
         .catch(e => onDone(null, e instanceof Error ? e.message : String(e)))
     } else if (response.type === 'error') {
       onDone(null, response.error?.message ?? 'Falha no login')
+    } else if (response.type === 'dismiss' || response.type === 'cancel') {
+      // no Android o retorno às vezes chega como "dismiss": confere se a tela de retorno já concluiu
+      setTimeout(() => { void isSignedIn().then(async ok => onDone(ok ? await getAuthEmail() : null, ok ? undefined : 'Login cancelado')) }, 1500)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reage só à resposta do fluxo OAuth
   }, [response])

@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
+import { useFocusEffect } from 'expo-router'
 import { View } from 'react-native'
 import Constants from 'expo-constants'
 import { Btn, C, Card, Input, Row, Screen, SHIFTS, Sheet, T } from '@/components/ui'
@@ -34,6 +35,10 @@ export default function Config() {
   // Login Google por usuário (o token fica no SecureStore, nunca no bundle).
   const [authEmail, setAuthEmail] = useState<string | null>(null)
   const [authLoading, setAuthLoading] = useState(false)
+  // ao voltar da tela de retorno do Google, confere se o login foi concluído lá
+  useFocusEffect(useCallback(() => {
+    void isSignedIn().then(async s => { if (s) { setAuthEmail((await getAuthEmail()) || 'conta Google'); setAuthLoading(false) } })
+  }, []))
   useEffect(() => {
     isSignedIn().then(async s => setAuthEmail(s ? (await getAuthEmail()) || 'conta Google' : null))
   }, [])

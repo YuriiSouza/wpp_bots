@@ -40,10 +40,11 @@ function Btn({ onClick, children, disabled, color = '#7c3aed', outline }: { onCl
 const TH = { padding: '7px 10px', textAlign: 'left' as const, fontSize: 10, color: '#64748b', fontWeight: 600, textTransform: 'uppercase' as const, whiteSpace: 'nowrap' as const }
 const TD = { padding: '6px 10px', fontSize: 12, color: '#e2e8f0' }
 
-type NotArrivedStatus = 'waiting' | 'overdue' | 'unknown-letter'
+// Só quem NÃO chegou tem status de prazo: aguardando → em alerta (passou do prazo) → atrasado (passou do carregamento)
+type NotArrivedStatus = 'waiting' | 'overdue' | 'late' | 'unknown-letter'
 interface NotArrived {
   driverId: string; name: string; atId: string; cluster: string; gaiola: string
-  letter: string; arriveByMin: number | null; status: NotArrivedStatus
+  letter: string; arriveByMin: number | null; startMin: number | null; status: NotArrivedStatus
 }
 
 export default function Carregamento({ registry, selectedDay, selectedShift, forwardOrder = null }: Props) {
@@ -59,7 +60,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
   const windowsKey = `spx:load-windows:${selectedShift}`
   const [windows, setWindowsState] = useState<LoadWindowConfig[]>(DEFAULT_WINDOWS[selectedShift])
 
-  // Relógio real (atualiza a cada 30s) para separar "aguardando" de "em alerta"
+  // Relógio real (atualiza a cada 30s) para separar "aguardando", "em alerta" e "atrasado"
   const [nowMin, setNowMin] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() })
   useEffect(() => {
     const t = setInterval(() => { const d = new Date(); setNowMin(d.getHours() * 60 + d.getMinutes()) }, 30000)
@@ -140,8 +141,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
     const entries = queue?.entries ?? []
     return entries.map(e => ({ e, w: computeLoadWindowMulti(e, windows) }))
       .sort((a, b) => {
-        const rank = (s: string) => (s === 'late' ? 0 : s === 'out-of-window' ? 0 : s === 'unknown' ? 1 : 2)
-        return rank(a.w.status) - rank(b.w.status) || a.e.letter.localeCompare(b.e.letter) || (a.e.arrivalMin ?? 0) - (b.e.arrivalMin ?? 0)
+        return a.e.letter.localeCompare(b.e.letter) || (a.e.arrivalMin ?? 0) - (b.e.arrivalMin ?? 0)
       })
   }, [queue, windows])
 
@@ -158,20 +158,19 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
       const w = windowForLetterMulti(letter, windows)
       let status: NotArrivedStatus
       if (!w) status = 'unknown-letter'
-      else status = nowMin >= w.arriveByMin ? 'overdue' : 'waiting'
-      list.push({ driverId, ...info, letter, arriveByMin: w?.arriveByMin ?? null, status })
+      else status = nowMin >= w.startMin ? 'late' : nowMin >= w.arriveByMin ? 'overdue' : 'waiting'
+      list.push({ driverId, ...info, letter, arriveByMin: w?.arriveByMin ?? null, startMin: w?.startMin ?? null, status })
     }
-    const rank = (s: NotArrivedStatus) => (s === 'overdue' ? 0 : s === 'waiting' ? 1 : 2)
+    const rank = (s: NotArrivedStatus) => (s === 'late' ? 0 : s === 'overdue' ? 1 : s === 'waiting' ? 2 : 3)
     return list.sort((a, b) => rank(a.status) - rank(b.status) || (a.arriveByMin ?? 0) - (b.arriveByMin ?? 0))
   }, [expected, arrivedIds, arrivedAts, windows, nowMin])
 
   const urgent = useUrgentes(selectedDay, selectedShift)
 
-  const onTime = rows.filter(r => r.w.status === 'on-time')
-  const outOfWindow = rows.filter(r => r.w.status === 'out-of-window')
-  const lateArrived = rows.filter(r => r.w.status === 'late')
-  const unknownArrived = rows.filter(r => r.w.status === 'unknown')
-  const overdue = notArrived.filter(n => n.status === 'overdue')
+  // quem chegou, chegou: sem classificação de prazo
+  const arrivedAll = rows
+  const overdue = notArrived.filter(n => n.status === 'overdue') // em alerta
+  const lateNA = notArrived.filter(n => n.status === 'late')     // atrasado (não chegou e passou do carregamento)
   const waiting = notArrived.filter(n => n.status === 'waiting')
   const unknownLetter = notArrived.filter(n => n.status === 'unknown-letter')
 
@@ -192,10 +191,10 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
 
   // Quebra por letra (chegaram + não chegaram)
   const perLetter = useMemo(() => {
-    const m = new Map<string, { onTime: number; outOfWindow: number; late: number; overdue: number; waiting: number; unknown: number }>()
-    const g = (l: string) => { const k = l || '—'; if (!m.has(k)) m.set(k, { onTime: 0, outOfWindow: 0, late: 0, overdue: 0, waiting: 0, unknown: 0 }); return m.get(k)! }
-    for (const { e, w } of rows) { const x = g(e.letter); if (w.status === 'on-time') x.onTime++; else if (w.status === 'out-of-window') x.outOfWindow++; else if (w.status === 'late') x.late++; else x.unknown++ }
-    for (const n of notArrived) { const x = g(n.letter); if (n.status === 'overdue') x.overdue++; else if (n.status === 'waiting') x.waiting++; else x.unknown++ }
+    const m = new Map<string, { arrived: number; late: number; overdue: number; waiting: number; unknown: number }>()
+    const g = (l: string) => { const k = l || '—'; if (!m.has(k)) m.set(k, { arrived: 0, late: 0, overdue: 0, waiting: 0, unknown: 0 }); return m.get(k)! }
+    for (const { e } of rows) g(e.letter).arrived++
+    for (const n of notArrived) { const x = g(n.letter); if (n.status === 'late') x.late++; else if (n.status === 'overdue') x.overdue++; else if (n.status === 'waiting') x.waiting++; else x.unknown++ }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [rows, notArrived])
 
@@ -276,7 +275,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
 
       {!queue ? (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13, textAlign: 'center', padding: 40 }}>
-          <p style={{ margin: 0, maxWidth: 420 }}>{loading ? 'Buscando a fila no SPX…' : <>Clique em <b>🔄 Atualizar do SPX</b> para buscar a fila deste turno e ver</>} quem chegou no prazo, quem chegou fora da janela, quem chegou atrasado, quem está aguardando e quem está em alerta.</p>
+          <p style={{ margin: 0, maxWidth: 420 }}>{loading ? 'Buscando a fila no SPX…' : <>Clique em <b>🔄 Atualizar do SPX</b> para buscar a fila deste turno e ver</>} quem já chegou e, de quem não chegou, quem está aguardando, em alerta (passou do prazo) ou atrasado (passou do carregamento).</p>
         </div>
       ) : activeView === 'mesas' ? (
         <MesasView entries={queue.entries} phoneMap={phoneMap} day={selectedDay} onRefresh={refreshFromSpx} urgent={urgent.byAt} />
@@ -296,10 +295,10 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
             {(q || letterFilter) && <span style={{ fontSize: 11, color: '#8892a4' }}>{shownRows.length} na fila · {shownNotArrived.length} não chegaram</span>}
             <span style={{ flex: 1 }} />
             <span style={{ fontSize: 10, color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' }}>Copiar telefones</span>
+            <Btn outline color="#f87171" onClick={() => copy('lp', phones(lateNA.map(n => n.driverId)))} disabled={lateNA.length === 0}>{lbl('lp', `🔴 Atrasados (${lateNA.length})`)}</Btn>
             <Btn outline color="#f97316" onClick={() => copy('op', phones(overdue.map(n => n.driverId)))} disabled={overdue.length === 0}>{lbl('op', `⚠ Em alerta (${overdue.length})`)}</Btn>
             <Btn outline color="#fbbf24" onClick={() => copy('wp', phones(waiting.map(n => n.driverId)))} disabled={waiting.length === 0}>{lbl('wp', `⏳ Aguardando (${waiting.length})`)}</Btn>
-            <Btn outline color="#fb923c" onClick={() => copy('fp', phones(outOfWindow.map(r => r.e.driverId)))} disabled={outOfWindow.length === 0}>{lbl('fp', `🟠 Fora da janela (${outOfWindow.length})`)}</Btn>
-            <Btn outline color="#94a3b8" onClick={() => copy('oi', overdue.map(n => n.driverId))} disabled={overdue.length === 0}>{lbl('oi', '🆔 IDs em alerta')}</Btn>
+            <Btn outline color="#94a3b8" onClick={() => copy('oi', [...lateNA, ...overdue].map(n => n.driverId))} disabled={lateNA.length + overdue.length === 0}>{lbl('oi', '🆔 IDs atrasados + alerta')}</Btn>
           </div>
           {registry.length === 0 && <p style={{ margin: '-4px 20px 10px', fontSize: 11, color: '#fbbf24' }}>⚠ Importe o relatório de motoristas para ter os telefones.</p>}
 
@@ -312,13 +311,13 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 8 }}>
               {perLetter.map(([letter, g]) => {
-                const arrived = g.onTime + g.outOfWindow + g.late
-                const t = arrived + g.overdue + g.waiting + g.unknown
+                const arrived = g.arrived
+                const t = arrived + g.late + g.overdue + g.waiting + g.unknown
                 const active = letterFilter === letter
                 const win = hasValidWindows && letter !== '—' ? windowForLetterMulti(letter, windows) : null
-                const seg = [[g.onTime, '#4ade80'], [g.outOfWindow, '#fb923c'], [g.late, '#f87171'], [g.waiting, '#fbbf24'], [g.overdue, '#f97316'], [g.unknown, '#374151']] as [number, string][]
+                const seg = [[g.arrived, '#4ade80'], [g.waiting, '#fbbf24'], [g.overdue, '#f97316'], [g.late, '#f87171'], [g.unknown, '#374151']] as [number, string][]
                 const ids = [...rows.filter(r => (r.e.letter || '—') === letter).map(r => r.e.driverId), ...notArrived.filter(n => (n.letter || '—') === letter).map(n => n.driverId)]
-                const accent = g.overdue > 0 ? '#f97316' : g.waiting > 0 ? '#fbbf24' : '#4ade80'
+                const accent = g.late > 0 ? '#f87171' : g.overdue > 0 ? '#f97316' : g.waiting > 0 ? '#fbbf24' : '#4ade80'
                 return (
                   <div key={letter} onClick={() => setLetterFilter(active ? '' : letter)}
                     style={{ cursor: 'pointer', background: active ? 'rgba(124,58,237,.14)' : '#13151f', border: `1px solid ${active ? '#7c3aed' : '#2d3048'}`, borderLeft: `3px solid ${accent}`, borderRadius: 10, padding: '10px 12px', opacity: letterFilter && !active ? .55 : 1 }}>
@@ -337,11 +336,10 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                       </button>
                     </div>
                     <div style={{ display: 'flex', gap: 8, marginTop: 6, fontSize: 11, fontWeight: 600, flexWrap: 'wrap' }}>
+                      {g.late > 0 && <span style={{ color: '#f87171' }}>🔴 {g.late} atrasado{g.late > 1 ? 's' : ''}</span>}
                       {g.overdue > 0 && <span style={{ color: '#f97316' }}>⚠ {g.overdue} em alerta</span>}
                       {g.waiting > 0 && <span style={{ color: '#fbbf24' }}>⏳ {g.waiting}</span>}
-                      {g.late > 0 && <span style={{ color: '#f87171' }}>🔴 {g.late} atrasado{g.late > 1 ? 's' : ''}</span>}
-                      {g.outOfWindow > 0 && <span style={{ color: '#fb923c' }}>🟠 {g.outOfWindow}</span>}
-                      {g.overdue + g.waiting === 0 && <span style={{ color: '#4ade80' }}>✅ completa</span>}
+                      {g.late + g.overdue + g.waiting === 0 && <span style={{ color: '#4ade80' }}>✅ completa</span>}
                     </div>
                   </div>
                 )
@@ -359,11 +357,10 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                   <Btn outline color="#60a5fa" onClick={() => copy('lq', phones(letterRows.map(r => r.e.driverId)))} disabled={letterRows.length === 0}>📱 {lbl('lq', `Tel. na fila (${letterRows.length})`)}</Btn>
                 </div>
                 {([
+                  ['🔴 Atrasados', '#f87171', letterNotArrived.filter(n => n.status === 'late').map(n => ({ id: n.driverId, name: n.name }))],
                   ['⚠ Em alerta', '#f97316', letterNotArrived.filter(n => n.status === 'overdue').map(n => ({ id: n.driverId, name: n.name }))],
-                  ['⏳ Aguardando', '#fbbf24', letterNotArrived.filter(n => n.status !== 'overdue').map(n => ({ id: n.driverId, name: n.name }))],
-                  ['🔴 Chegaram atrasados', '#f87171', letterRows.filter(r => r.w.status === 'late').map(r => ({ id: r.e.driverId, name: r.e.driverName }))],
-                  ['🟠 Fora da janela', '#fb923c', letterRows.filter(r => r.w.status === 'out-of-window').map(r => ({ id: r.e.driverId, name: r.e.driverName }))],
-                  ['✅ Na fila no prazo', '#4ade80', letterRows.filter(r => r.w.status !== 'out-of-window' && r.w.status !== 'late').map(r => ({ id: r.e.driverId, name: r.e.driverName }))],
+                  ['⏳ Aguardando', '#fbbf24', letterNotArrived.filter(n => n.status !== 'overdue' && n.status !== 'late').map(n => ({ id: n.driverId, name: n.name }))],
+                  ['✅ Chegaram', '#4ade80', letterRows.map(r => ({ id: r.e.driverId, name: r.e.driverName }))],
                 ] as [string, string, { id: string; name: string }[]][]).filter(([, , list]) => list.length > 0).map(([title, color, list]) => (
                   <div key={title} style={{ marginBottom: 8 }}>
                     <p style={{ margin: '0 0 5px', fontSize: 11, fontWeight: 700, color }}>{title} ({list.length})</p>
@@ -381,10 +378,10 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
             )}
           </div>
 
-          {/* Não chegaram (aguardando + em alerta) */}
+          {/* Não chegaram (aguardando, em alerta, atrasados) */}
           <div style={{ padding: '0 20px 24px' }}>
             <p style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>
-              Não chegaram ({q || letterFilter ? `${shownNotArrived.length} de ${notArrived.length}` : notArrived.length}) — <span style={{ color: '#f97316' }}>{overdue.length} em alerta</span> · <span style={{ color: '#fbbf24' }}>{waiting.length} aguardando</span>
+              Não chegaram ({q || letterFilter ? `${shownNotArrived.length} de ${notArrived.length}` : notArrived.length}) — <span style={{ color: '#f87171' }}>{lateNA.length} atrasados</span> · <span style={{ color: '#f97316' }}>{overdue.length} em alerta</span> · <span style={{ color: '#fbbf24' }}>{waiting.length} aguardando</span>
             </p>
             {expected.size === 0 ? (
               <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>Nenhuma rota atribuída neste dia/turno na tela Atribuição — sem base para comparar quem não chegou.</p>
@@ -394,19 +391,21 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid #2d3048' }}>
-                    {['Motorista', 'Letra', 'Prazo chegada', 'Status', 'AT', 'Cluster', 'Telefone'].map(h => <th key={h} style={TH}>{h}</th>)}
+                    {['Motorista', 'Letra', 'Prazo chegada', 'Carregamento', 'Status', 'AT', 'Cluster', 'Telefone'].map(h => <th key={h} style={TH}>{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {shownNotArrived.map(n => (
-                    <tr key={n.driverId} style={{ borderBottom: '1px solid #1e2130', background: urgent.byAt.has(n.atId) ? 'rgba(248,113,113,.10)' : n.status === 'overdue' ? 'rgba(249,115,22,.06)' : 'transparent', boxShadow: urgent.byAt.has(n.atId) ? 'inset 4px 0 0 #f87171' : undefined }}>
+                    <tr key={n.driverId} style={{ borderBottom: '1px solid #1e2130', background: urgent.byAt.has(n.atId) ? 'rgba(248,113,113,.10)' : n.status === 'late' ? 'rgba(239,68,68,.06)' : n.status === 'overdue' ? 'rgba(249,115,22,.05)' : 'transparent', boxShadow: urgent.byAt.has(n.atId) ? 'inset 4px 0 0 #f87171' : undefined }}>
                       <td style={TD}>
                         <span style={{ fontWeight: 500 }}>{n.name || n.driverId}</span> <UrgentBadge info={urgent.byAt.get(n.atId)} />{(() => { const i = availOf(n.driverId); return i ? <AvailChip issue={i} /> : null })()}
                         <span style={{ display: 'block', fontSize: 10, color: '#64748b', fontFamily: 'monospace' }}>{n.driverId}</span>
                       </td>
                       <td style={TD}><span style={{ fontWeight: 700 }}>{n.letter || '—'}</span> <span style={{ color: '#64748b', fontSize: 10 }}>{n.gaiola}</span></td>
                       <td style={{ ...TD, color: '#94a3b8' }}>{minToHHMM(n.arriveByMin)}</td>
+                      <td style={{ ...TD, color: '#94a3b8' }}>{minToHHMM(n.startMin)}</td>
                       <td style={TD}>
+                        {n.status === 'late' && <Chip label={`🔴 Atrasado${n.startMin != null ? ` +${nowMin - n.startMin} min` : ''}`} color="#f87171" bg="rgba(239,68,68,.12)" />}
                         {n.status === 'overdue' && <Chip label="⚠ Em alerta" color="#f97316" bg="rgba(249,115,22,.12)" />}
                         {n.status === 'waiting' && <Chip label="⏳ Aguardando" color="#fbbf24" bg="rgba(245,158,11,.12)" />}
                         {n.status === 'unknown-letter' && <Chip label="— sem gaiola" color="#94a3b8" bg="rgba(100,116,139,.12)" />}
@@ -431,7 +430,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
             </thead>
             <tbody>
               {shownRows.map(({ e, w }) => (
-                <tr key={e.driverId + e.atId} style={{ borderBottom: '1px solid #1e2130', background: urgent.byAt.has(e.atId) && e.situation !== 'done' ? 'rgba(248,113,113,.10)' : w.status === 'late' ? 'rgba(239,68,68,.06)' : w.status === 'out-of-window' ? 'rgba(251,146,60,.05)' : 'transparent', boxShadow: urgent.byAt.has(e.atId) ? 'inset 4px 0 0 #f87171' : undefined }}>
+                <tr key={e.driverId + e.atId} style={{ borderBottom: '1px solid #1e2130', background: urgent.byAt.has(e.atId) && e.situation !== 'done' ? 'rgba(248,113,113,.10)' : 'transparent', boxShadow: urgent.byAt.has(e.atId) ? 'inset 4px 0 0 #f87171' : undefined }}>
                   <td style={TD}>
                     <span style={{ fontWeight: 500 }}>{e.driverName}</span> <UrgentBadge info={urgent.byAt.get(e.atId)} />{(() => { const i = availOf(e.driverId); return i ? <AvailChip issue={i} /> : null })()}
                     <span style={{ display: 'block', fontSize: 10, color: '#64748b', fontFamily: 'monospace' }}>{e.driverId}</span>
@@ -445,10 +444,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                     {e.waitingTime || '—'}
                   </td>
                   <td style={TD}>
-                    {w.status === 'late' && <Chip label={`🔴 Atrasado +${w.startMin !== null && e.arrivalMin !== null ? e.arrivalMin - w.startMin : 0} min do carregamento`} color="#f87171" bg="rgba(239,68,68,.12)" />}
-                    {w.status === 'out-of-window' && <Chip label={`🟠 Fora da janela +${w.lateMin} min`} color="#fb923c" bg="rgba(251,146,60,.12)" />}
-                    {w.status === 'on-time' && <Chip label="✅ No prazo" color="#4ade80" bg="rgba(74,222,128,.12)" />}
-                    {w.status === 'unknown' && <Chip label="— sem letra/hora" color="#94a3b8" bg="rgba(100,116,139,.12)" />}
+                    <Chip label="✅ Chegou" color="#4ade80" bg="rgba(74,222,128,.12)" />
                   </td>
                   <td style={{ ...TD, fontFamily: 'monospace', color: '#94a3b8' }}>{e.atId}</td>
                   <td style={{ ...TD, color: '#94a3b8' }}>{e.cluster}</td>
@@ -464,15 +460,13 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
       {reportOpen && (() => {
         const total = rows.length + notArrived.length
         const pct = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0)
-        const unknownAll = unknownArrived.length + unknownLetter.length
-        const punctual = onTime.length + outOfWindow.length + lateArrived.length > 0 ? Math.round((onTime.length / (onTime.length + outOfWindow.length + lateArrived.length)) * 100) : 0
+        const unknownAll = unknownLetter.length
         const segs = [
-          { label: 'No prazo', n: onTime.length, c: '#4ade80' },
-          { label: 'Chegaram atrasados', n: lateArrived.length, c: '#f87171' },
-          { label: 'Fora da janela', n: outOfWindow.length, c: '#fb923c' },
+          { label: 'Chegaram', n: arrivedAll.length, c: '#4ade80' },
           { label: 'Aguardando', n: waiting.length, c: '#fbbf24' },
           { label: 'Em alerta', n: overdue.length, c: '#f97316' },
-          { label: 'Sem letra/hora', n: unknownAll, c: '#4b5563' },
+          { label: 'Atrasados', n: lateNA.length, c: '#f87171' },
+          { label: 'Sem gaiola', n: unknownAll, c: '#4b5563' },
         ].filter(s => s.n > 0)
         const dateFmt = selectedDay.split('-').reverse().join('/')
 
@@ -482,24 +476,18 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
             `Turno: ${selectedShift} · Janelas: ${windows.filter(w => w.startTime).map(w => `${w.startCage}=${w.startTime}`).join(', ') || '—'} · Gerado ${minToHHMM(nowMin)}`,
             ``,
             `👥 Na fila: ${rows.length}`,
-            `✅ No prazo: ${onTime.length} (${pct(onTime.length)}%)`,
-            `🔴 Chegaram atrasados (depois do carregamento): ${lateArrived.length} (${pct(lateArrived.length)}%)`,
-            `🟠 Fora da janela: ${outOfWindow.length} (${pct(outOfWindow.length)}%)`,
-            `⏳ Aguardando: ${waiting.length}`,
-            `⚠ Em alerta (não chegaram e passou do prazo): ${overdue.length}`,
-            `🎯 Pontualidade (dos que chegaram): ${punctual}%`,
+            `✅ Chegaram: ${arrivedAll.length} (${pct(arrivedAll.length)}%)`,
+            `⏳ Aguardando (antes do prazo): ${waiting.length}`,
+            `⚠ Em alerta (não chegaram, passou do prazo): ${overdue.length}`,
+            `🔴 Atrasados (não chegaram, passou do carregamento): ${lateNA.length}`,
           ]
+          if (lateNA.length) {
+            L.push(``, `🔴 Atrasados:`)
+            for (const n of lateNA) L.push(`- ${n.name || n.driverId} (letra ${n.letter || '—'}, carregamento ${minToHHMM(n.startMin)})${phoneMap.get(n.driverId) ? ` — ${phoneMap.get(n.driverId)}` : ''}`)
+          }
           if (overdue.length) {
             L.push(``, `⚠ Em alerta:`)
             for (const n of overdue) L.push(`- ${n.name || n.driverId} (letra ${n.letter || '—'}, prazo ${minToHHMM(n.arriveByMin)})${phoneMap.get(n.driverId) ? ` — ${phoneMap.get(n.driverId)}` : ''}`)
-          }
-          if (lateArrived.length) {
-            L.push(``, `🔴 Chegaram atrasados:`)
-            for (const r of lateArrived) L.push(`- ${r.e.driverName || r.e.driverId} (letra ${r.e.letter || '—'}, chegou ${minToHHMM(r.e.arrivalMin)}, carregamento ${minToHHMM(r.w.startMin)})`)
-          }
-          if (outOfWindow.length) {
-            L.push(``, `🟠 Fora da janela:`)
-            for (const r of outOfWindow) L.push(`- ${r.e.driverName || r.e.driverId} (letra ${r.e.letter || '—'}, +${r.w.lateMin} min)`)
           }
           return L.join('\n')
         }
@@ -537,9 +525,8 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                   {[
                     { label: 'Esperados', value: total, color: '#60a5fa' },
                     { label: 'Na fila', value: rows.length, color: '#60a5fa' },
-                    { label: 'Pontualidade', value: `${punctual}%`, color: punctual >= 80 ? '#4ade80' : punctual >= 50 ? '#fbbf24' : '#f87171' },
-                    { label: 'Chegaram atrasados', value: lateArrived.length, color: '#f87171' },
                     { label: 'Em alerta', value: overdue.length, color: '#f97316' },
+                    { label: 'Atrasados', value: lateNA.length, color: '#f87171' },
                   ].map(c => (
                     <div key={c.label} style={{ background: '#13151f', border: '1px solid #2d3048', borderRadius: 8, padding: '8px 14px', minWidth: 90 }}>
                       <p style={{ margin: 0, fontSize: 10, color: '#8892a4' }}>{c.label}</p>
@@ -555,21 +542,20 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid #2d3048' }}>
-                          {['Letra', 'No prazo', 'Fora janela', 'Atrasado', 'Aguardando', 'Em alerta', 'Distribuição'].map(h => <th key={h} style={TH}>{h}</th>)}
+                          {['Letra', 'Chegaram', 'Aguardando', 'Em alerta', 'Atrasado', 'Distribuição'].map(h => <th key={h} style={TH}>{h}</th>)}
                         </tr>
                       </thead>
                       <tbody>
                         {perLetter.map(([letter, g]) => {
-                          const t = g.onTime + g.outOfWindow + g.late + g.overdue + g.waiting + g.unknown
-                          const seg = [[g.onTime, '#4ade80'], [g.outOfWindow, '#fb923c'], [g.late, '#f87171'], [g.waiting, '#fbbf24'], [g.overdue, '#f97316'], [g.unknown, '#4b5563']] as [number, string][]
+                          const t = g.arrived + g.late + g.overdue + g.waiting + g.unknown
+                          const seg = [[g.arrived, '#4ade80'], [g.waiting, '#fbbf24'], [g.overdue, '#f97316'], [g.late, '#f87171'], [g.unknown, '#4b5563']] as [number, string][]
                           return (
                             <tr key={letter} style={{ borderBottom: '1px solid #1e2130' }}>
                               <td style={{ ...TD, fontWeight: 700 }}>{letter}</td>
-                              <td style={{ ...TD, color: '#4ade80' }}>{g.onTime}</td>
-                              <td style={{ ...TD, color: '#fb923c' }}>{g.outOfWindow}</td>
-                              <td style={{ ...TD, color: '#f87171' }}>{g.late}</td>
+                              <td style={{ ...TD, color: '#4ade80' }}>{g.arrived}</td>
                               <td style={{ ...TD, color: '#fbbf24' }}>{g.waiting}</td>
                               <td style={{ ...TD, color: '#f97316' }}>{g.overdue}</td>
+                              <td style={{ ...TD, color: '#f87171' }}>{g.late}</td>
                               <td style={TD}>
                                 <div style={{ display: 'flex', height: 10, width: 140, borderRadius: 3, overflow: 'hidden', background: '#13151f' }}>
                                   {seg.filter(([n]) => n > 0).map(([n, c], i) => <div key={i} style={{ width: `${t > 0 ? (n / t) * 100 : 0}%`, background: c }} />)}
@@ -584,22 +570,14 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                 )}
 
                 {/* Listas */}
-                {overdue.length > 0 && (
-                  <div>
-                    <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: '#f97316' }}>⚠ Em alerta ({overdue.length})</p>
+                {([['🔴 Atrasados', '#f87171', lateNA], ['⚠ Em alerta', '#f97316', overdue]] as [string, string, NotArrived[]][]).filter(([, , l]) => l.length > 0).map(([title, color, l]) => (
+                  <div key={title}>
+                    <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color }}>{title} ({l.length})</p>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {overdue.map(n => <span key={n.driverId} style={{ fontSize: 11, background: 'rgba(249,115,22,.1)', border: '1px solid rgba(249,115,22,.25)', borderRadius: 6, padding: '3px 8px', color: '#e2e8f0' }}>{n.name || n.driverId} · {n.letter || '—'}</span>)}
+                      {l.map(n => <span key={n.driverId} style={{ fontSize: 11, background: `${color}1a`, border: `1px solid ${color}40`, borderRadius: 6, padding: '3px 8px', color: '#e2e8f0' }}>{n.name || n.driverId} · {n.letter || '—'}</span>)}
                     </div>
                   </div>
-                )}
-                {outOfWindow.length > 0 && (
-                  <div>
-                    <p style={{ margin: '0 0 6px', fontSize: 12, fontWeight: 700, color: '#fb923c' }}>🟠 Fora da janela ({outOfWindow.length})</p>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {outOfWindow.map(r => <span key={r.e.driverId + r.e.atId} style={{ fontSize: 11, background: 'rgba(251,146,60,.1)', border: '1px solid rgba(251,146,60,.25)', borderRadius: 6, padding: '3px 8px', color: '#e2e8f0' }}>{r.e.driverName || r.e.driverId} · {r.e.letter || '—'} · +{r.w.lateMin}min</span>)}
-                    </div>
-                  </div>
-                )}
+                ))}
 
                 <div style={{ display: 'flex', gap: 8, borderTop: '1px solid #1e2130', paddingTop: 14 }}>
                   <Btn color="#7c3aed" onClick={() => copy('rep', [buildText()])}>{copiedKey === 'rep' ? '✓ Copiado!' : '📋 Copiar resumo (texto)'}</Btn>

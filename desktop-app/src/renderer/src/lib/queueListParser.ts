@@ -183,7 +183,7 @@ export function computeLoadWindowMulti(entry: QueueEntry, windows: LoadWindowCon
   const arriveByMin = startMin - slotMin
   if (entry.arrivalMin === null) return { status: 'unknown', startMin, arriveByMin, lateMin: 0 }
   const lateMin = entry.arrivalMin - arriveByMin
-  return { status: entry.arrivalMin > startMin ? 'late' : lateMin > 0 ? 'out-of-window' : 'on-time', startMin, arriveByMin, lateMin }
+  return { status: lateMin > 0 ? 'out-of-window' : 'on-time', startMin, arriveByMin, lateMin }
 }
 
 /** Calcula a janela para motoristas que ainda não chegaram (usa a gaiola da rota, não da fila). */
@@ -203,8 +203,7 @@ export function windowForLetterMulti(letter: string, windows: LoadWindowConfig[]
 // ─── Janela de carregamento por letra (legado — mantido para compatibilidade) ───
 
 // Chegou: no prazo / fora da janela. Não chegou: aguardando / atrasado.
-// late = chegou depois do horário de carregamento da letra (atrasado de verdade)
-export type LoadStatus = 'on-time' | 'out-of-window' | 'late' | 'waiting' | 'overdue' | 'unknown'
+export type LoadStatus = 'on-time' | 'out-of-window' | 'waiting' | 'overdue' | 'unknown'
 
 /** Índice da letra (A=0, B=1, ...). null se não for A–Z. */
 export function letterIndex(letter: string): number | null {
@@ -244,7 +243,7 @@ export function computeLoadWindow(entry: QueueEntry, baseStartMin: number, slotM
   if (!w) return { status: 'unknown', startMin: null, arriveByMin: null, lateMin: 0 }
   if (entry.arrivalMin === null) return { status: 'unknown', startMin: w.startMin, arriveByMin: w.arriveByMin, lateMin: 0 }
   const lateMin = entry.arrivalMin - w.arriveByMin
-  return { status: entry.arrivalMin > w.startMin ? 'late' : lateMin > 0 ? 'out-of-window' : 'on-time', startMin: w.startMin, arriveByMin: w.arriveByMin, lateMin }
+  return { status: lateMin > 0 ? 'out-of-window' : 'on-time', startMin: w.startMin, arriveByMin: w.arriveByMin, lateMin }
 }
 
 export function minToHHMM(min: number | null): string {

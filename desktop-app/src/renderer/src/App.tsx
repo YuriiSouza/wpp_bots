@@ -28,7 +28,7 @@ import { reportStore } from './lib/reportStore'
 import { routeStore } from './lib/routeStore'
 import { fetchRoutingSheet, getRoutingLink, getLastRoutingLink, saveRoutingLink, saveCtPackages } from './lib/planilhas'
 import { parseRoutesTsv } from './lib/noshowRouteParser'
-import { fetchAtDetails } from './lib/spxAtDetailFetcher'
+import { fillRouteDriversFromSpx } from './lib/fillRouteDrivers'
 import { parseBrAssignment } from './lib/brAssignmentParser'
 import { fetchAllSpxWorkPref, spxDriversToWorkPref } from './lib/spxWorkPrefFetcher'
 import { parseCallUpCsv } from './lib/callUpParser'
@@ -698,21 +698,7 @@ function SpxAtDriversCard({ selectedDay, selectedShift }: { selectedDay: string;
     const prev = ids ? result : null
     setRunning(true); setError(null); if (!ids) setResult(null); setProgress({ done: 0, total: list.length })
     try {
-      const { details, failed } = await fetchAtDetails(list, (done, total) => setProgress({ done, total }))
-      const current = routeStore.get(selectedDay, selectedShift) ?? []
-      const assigned = new Set<string>()
-      let withDriver = 0, noDriver = 0
-      const updated = current.map(r => {
-        const d = details.get(r.atId)
-        if (!d) return r
-        if (!d.driverId) { noDriver++; return { ...r, gaiola: r.gaiola || d.cage || null } }
-        withDriver++
-        assigned.add(d.driverId)
-        return { ...r, gaiola: r.gaiola || d.cage || null, assignedDriverId: d.driverId, assignedDriverName: d.driverName || r.assignedDriverName, status: 'ATRIBUIDA' as const }
-      })
-      routeStore.save(selectedDay, selectedShift, updated)
-      // Quem já tem rota sai da fila de reatribuição do turno
-      noShowQueueStore.remove(selectedShift, [...assigned])
+      const { withDriver, noDriver, failed } = await fillRouteDriversFromSpx(selectedDay, selectedShift, list, (done, total) => setProgress({ done, total }))
       if (prev) {
         // soma com o resultado anterior e mantém só as que continuam falhando
         const retried = new Set(list)

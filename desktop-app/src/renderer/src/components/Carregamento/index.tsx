@@ -5,6 +5,7 @@ import { useMemo, useState, useEffect, useRef } from 'react'
 import type { Shift } from '../../lib/globalConfig'
 import type { StoredDriver } from '../../lib/localStore'
 import { routeStore } from '../../lib/routeStore'
+import { fillRouteDriversFromSpx } from '../../lib/fillRouteDrivers'
 import { queueStore } from '../../lib/queueStore'
 import CarregamentoDashboard from './Dashboard'
 import { useUrgentes, UrgentBadge, type UrgentInfo } from './Urgentes'
@@ -154,6 +155,26 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
     for (const [rid, ov] of overrides) if (!seen.has(rid)) map.set(ov.driverId, { name: ov.name, atId: '', cluster: '', gaiola: '' })
     return map
   }, [selectedDay, selectedShift, queue, refreshTick])
+
+  // Roteirização do turno sem motoristas: busca no SPX o motorista de cada AT (sozinho, uma vez por turno)
+  const [fillState, setFillState] = useState<{ running: boolean; done: number; total: number; msg: string | null }>({ running: false, done: 0, total: 0, msg: null })
+  const fillDrivers = async () => {
+    if (fillState.running || !shiftRoutes.length) return
+    setFillState({ running: true, done: 0, total: shiftRoutes.length, msg: null })
+    try {
+      const r = await fillRouteDriversFromSpx(selectedDay, selectedShift, undefined, (done, total) => setFillState(s => ({ ...s, done, total })))
+      setFillState({ running: false, done: 0, total: 0, msg: `✓ ${r.withDriver} rotas com motorista${r.noDriver ? ` · ${r.noDriver} sem motorista no SPX` : ''}${r.failed.length ? ` · ⚠ ${r.failed.length} AT não consultadas (sessão do SPX?)` : ''}` })
+      setRefreshTick(t => t + 1)
+    } catch (e) {
+      setFillState({ running: false, done: 0, total: 0, msg: `⚠ ${e instanceof Error ? e.message : String(e)}` })
+    }
+  }
+  useEffect(() => {
+    if (!shiftRoutes.length || shiftRoutes.some(r => r.assignedDriverId)) return
+    const flag = `ui:carreg-fill:${selectedDay}:${selectedShift}`
+    try { if (sessionStorage.getItem(flag)) return; sessionStorage.setItem(flag, '1') } catch { /* */ }
+    void fillDrivers()
+  }, [selectedDay, selectedShift, shiftRoutes]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = useMemo(() => {
     const entries = queue?.entries ?? []
@@ -419,7 +440,21 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
               Não chegaram ({q || letterFilter ? `${shownNotArrived.length} de ${notArrived.length}` : notArrived.length}) — <span style={{ color: '#f87171' }}>{lateNA.length} atrasados</span> · <span style={{ color: '#f97316' }}>{overdue.length} em alerta</span> · <span style={{ color: '#fbbf24' }}>{waiting.length} aguardando</span>
             </p>
             {expected.size === 0 ? (
-              <p style={{ margin: 0, fontSize: 12, color: '#64748b' }}>Nenhuma rota atribuída neste dia/turno na tela Atribuição — sem base para comparar quem não chegou.</p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <p style={{ margin: 0, fontSize: 12, color: '#fbbf24' }}>
+                    {shiftRoutes.length === 0
+                      ? 'Nenhuma roteirização deste dia/turno no app — importe em Uploads para saber quem deveria chegar.'
+                      : `A roteirização deste turno tem ${shiftRoutes.length} rotas, mas sem os motoristas. Busque no SPX quem está em cada rota.`}
+                  </p>
+                  {shiftRoutes.length > 0 && (
+                    <Btn color="#f97316" onClick={() => void fillDrivers()} disabled={fillState.running}>
+                      {fillState.running ? `⏳ Consultando ${fillState.done}/${fillState.total}…` : '🔄 Buscar motoristas das rotas no SPX'}
+                    </Btn>
+                  )}
+                </div>
+                {fillState.msg && <p style={{ margin: 0, fontSize: 12, color: fillState.msg.startsWith('✓') ? '#4ade80' : '#f87171' }}>{fillState.msg}</p>}
+              </div>
             ) : notArrived.length === 0 ? (
               <p style={{ margin: 0, fontSize: 12, color: '#4ade80' }}>✅ Todos os motoristas com rota atribuída já estão na fila.</p>
             ) : (

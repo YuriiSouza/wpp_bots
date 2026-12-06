@@ -123,11 +123,18 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
   // assim quem perdeu a rota (foi reatribuída a outro) não aparece mais como esperado.
   const expected = useMemo(() => {
     const map = new Map<string, { name: string; atId: string; cluster: string; gaiola: string }>()
-    const routes = routeStore.get(selectedDay, selectedShift) ?? []
+    // atribuídas primeiro: se houver duplicata (mesma AT ou mesma gaiola), vale a atribuída
+    const routes = [...(routeStore.get(selectedDay, selectedShift) ?? [])].sort((x, y) => (x.status === 'ATRIBUIDA' ? 0 : 1) - (y.status === 'ATRIBUIDA' ? 0 : 1))
     const overrides = new Map((routeStore.getOverrides(selectedDay, selectedShift) ?? []) as [string, { driverId: string; name: string }][])
     const seen = new Set<string>()
+    const seenAt = new Set<string>()
+    const seenGaiola = new Set<string>()
     for (const r of routes) {
       seen.add(r.id)
+      // mesma AT repetida na roteirização conta uma vez só
+      if (r.atId) { if (seenAt.has(r.atId)) continue; seenAt.add(r.atId) }
+      const gk = (r.gaiola ?? '').trim().toUpperCase()
+      if (/\d/.test(gk)) { if (seenGaiola.has(gk)) continue; seenGaiola.add(gk) } // só gaiola completa (ex.: A-15)
       const ov = overrides.get(r.id)
       // Rota já atribuída (no SPX ou confirmada no app) vale o motorista dela; a sugestão pendente só conta para rota livre
       if (ov && r.status !== 'ATRIBUIDA') map.set(ov.driverId, { name: ov.name, atId: r.atId, cluster: r.cluster, gaiola: r.gaiola ?? '' })
@@ -191,12 +198,29 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
 
   // Quebra por letra (chegaram + não chegaram)
   const perLetter = useMemo(() => {
-    const m = new Map<string, { arrived: number; late: number; overdue: number; waiting: number; unknown: number }>()
-    const g = (l: string) => { const k = l || '—'; if (!m.has(k)) m.set(k, { arrived: 0, late: 0, overdue: 0, waiting: 0, unknown: 0 }); return m.get(k)! }
-    for (const { e } of rows) g(e.letter).arrived++
+    const m = new Map<string, { arrived: number; extra: number; late: number; overdue: number; waiting: number; unknown: number }>()
+    const g = (l: string) => { const k = l || '—'; if (!m.has(k)) m.set(k, { arrived: 0, extra: 0, late: 0, overdue: 0, waiting: 0, unknown: 0 }); return m.get(k)! }
+    // Conta por ROTA, pela letra da roteirização: quem chegou entra na letra da rota dele (não na da fila),
+    // e quem está na fila sem rota esperada no turno fica à parte (extra), sem inflar o total da letra.
+    const routeLetterByDriver = new Map<string, string>()
+    const routeLetterByAt = new Map<string, string>()
+    for (const [driverId, info] of expected) {
+      const l = extractLetter(info.gaiola)
+      routeLetterByDriver.set(driverId, l)
+      if (info.atId) routeLetterByAt.set(info.atId, l)
+    }
+    const counted = new Set<string>()
+    for (const { e } of rows) {
+      const l = routeLetterByDriver.get(e.driverId) ?? (e.atId ? routeLetterByAt.get(e.atId) : undefined)
+      if (l === undefined) { g(e.letter).extra++; continue }
+      const key = e.atId || e.driverId
+      if (counted.has(key)) continue
+      counted.add(key)
+      g(l).arrived++
+    }
     for (const n of notArrived) { const x = g(n.letter); if (n.status === 'late') x.late++; else if (n.status === 'overdue') x.overdue++; else if (n.status === 'waiting') x.waiting++; else x.unknown++ }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  }, [rows, notArrived])
+  }, [rows, notArrived, expected])
 
   const copy = (key: string, values: string[]) => {
     const clean = [...new Set(values.filter(Boolean))]
@@ -329,7 +353,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                       {seg.filter(([n]) => n > 0).map(([n, c]) => <div key={c} style={{ width: `${(n / t) * 100}%`, background: c }} />)}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <span style={{ fontSize: 12, color: '#94a3b8' }}><b style={{ color: '#e2e8f0' }}>{arrived}</b>/{t} chegaram</span>
+                      <span style={{ fontSize: 12, color: '#94a3b8' }} title="Rotas da letra (pela roteirização) que já chegaram"><b style={{ color: '#e2e8f0' }}>{arrived}</b>/{t} rotas chegaram{g.extra > 0 ? <span style={{ color: '#64748b' }} title="Na fila com esta letra, mas sem rota esperada no turno pelo app"> · +{g.extra} sem rota</span> : null}</span>
                       <button title={`Copiar telefones da letra ${letter}`} onClick={ev => { ev.stopPropagation(); copy(`L${letter}`, phones(ids)) }}
                         style={{ background: 'transparent', border: '1px solid #2d3048', color: copiedKey === `L${letter}` ? '#4ade80' : '#94a3b8', borderRadius: 6, padding: '2px 7px', fontSize: 11, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                         {copiedKey === `L${letter}` ? '✓ copiado' : '📱 copiar'}

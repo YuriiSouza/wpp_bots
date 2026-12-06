@@ -80,7 +80,7 @@ export function UrgentPanel({ day, shift, entries, windows, nowMin, state }: {
     const gaiola = r?.gaiola ?? e?.cage ?? ''
     const w = windowForLetterMulti(extractLetter(gaiola), windows)
     let st: Stage
-    if (!e) st = { order: 1, label: w && nowMin >= w.arriveByMin ? '🔴 Não chegou (atrasado)' : '⏳ Ainda não chegou', color: w && nowMin >= w.arriveByMin ? '#f87171' : '#94a3b8' }
+    if (!e) st = { order: 1, label: w && nowMin >= w.arriveByMin ? '⚠ Não chegou (em alerta)' : '⏳ Ainda não chegou', color: w && nowMin >= w.arriveByMin ? '#f97316' : '#94a3b8' }
     else if (e.situation === 'at-dock') st = { order: 0, label: `🟢 NA MESA AGORA · ${dockKey(e.dock ?? '')}`, color: '#4ade80' }
     else if (e.situation === 'calling') st = { order: 0, label: `📣 Chamado para ${dockKey(e.dock ?? '')}`, color: '#fbbf24' }
     else if (e.situation === 'done') st = { order: 4, label: '✓ Saiu (carregada)', color: '#64748b' }

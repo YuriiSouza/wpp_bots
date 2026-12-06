@@ -96,7 +96,7 @@ export const TOURS: Record<string, TourDef> = {
       { title: 'A fila do carregamento', text: 'Quem chegou, quem está na mesa e quem ainda não apareceu, direto da fila do SPX.' },
       { title: 'Atualizar', target: '🔄 Atualizar do SPX', text: 'Busca a fila agora. Abrir a tela já atualiza, e a aba Mesas atualiza sozinha a cada minuto.' },
       { title: 'Janelas por letra', target: 'Janelas', text: 'Letra da gaiola e horário em que o carregamento começa. Cada letra seguinte é +20 min, e o prazo de chegada é 20 min antes.' },
-      { title: 'Motoristas', target: '📋 Motoristas', text: 'Quem não chegou (atrasado ou aguardando) e quem está na fila (no prazo ou fora da janela), com telefone para cobrar. 🚨 marca rota com pacote que já voltou por não caber.' },
+      { title: 'Motoristas', target: '📋 Motoristas', text: 'Quem não chegou (em alerta ou aguardando) e quem está na fila (no prazo, fora da janela ou atrasado — chegou depois do horário de carregamento), com telefone para cobrar. 🚨 marca rota com pacote que já voltou por não caber.' },
       { title: 'Mesas', target: '🪑 Mesas', text: 'Cada mesa: ocupada, chamando motorista ou livre, e há quanto tempo. Ao lado, os próximos da fila.' },
     ],
   },

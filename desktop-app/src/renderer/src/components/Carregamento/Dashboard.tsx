@@ -8,7 +8,7 @@ export interface DashMissing { driverId: string; name: string; letter: string; a
 
 const C = {
   panel: '#13151f', border: '#2d3048', line: '#1e2130', text: '#e2e8f0', sub: '#94a3b8', muted: '#64748b',
-  good: '#4ade80', warn: '#fbbf24', late: '#fb923c', bad: '#f87171', blue: '#60a5fa', violet: '#a78bfa', none: '#374151',
+  good: '#4ade80', warn: '#fbbf24', late: '#fb923c', bad: '#f87171', alert: '#f97316', blue: '#60a5fa', violet: '#a78bfa', none: '#374151',
 }
 
 function Panel({ title, sub, children, style }: { title: string; sub?: string; children: React.ReactNode; style?: React.CSSProperties }) {
@@ -72,11 +72,12 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
   const [hoverSlot, setHoverSlot] = useState<number | null>(null)
   const onTime = rows.filter(r => r.w.status === 'on-time').length
   const outOfWindow = rows.filter(r => r.w.status === 'out-of-window').length
+  const lateArr = rows.filter(r => r.w.status === 'late').length
   const overdue = notArrived.filter(n => n.status === 'overdue')
   const waiting = notArrived.filter(n => n.status === 'waiting').length
   const expected = rows.length + notArrived.length
   const arrivedPct = expected ? Math.round((rows.length / expected) * 100) : 0
-  const punctual = onTime + outOfWindow ? Math.round((onTime / (onTime + outOfWindow)) * 100) : null
+  const punctual = onTime + outOfWindow + lateArr ? Math.round((onTime / (onTime + outOfWindow + lateArr)) * 100) : null
   const hasApi = rows.some(r => r.e.situation)
 
   // Situação agora (só com dados da API do SPX)
@@ -103,9 +104,9 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
     for (const { e, w } of rows) {
       if (e.arrivalMin == null) continue
       const k = Math.floor(e.arrivalMin / 15) * 15
-      if (!m.has(k)) m.set(k, { on: 0, out: 0, unk: 0 })
+      if (!m.has(k)) m.set(k, { on: 0, out: 0, lt: 0, unk: 0 })
       const x = m.get(k)!
-      if (w.status === 'on-time') x.on++; else if (w.status === 'out-of-window') x.out++; else x.unk++
+      if (w.status === 'on-time') x.on++; else if (w.status === 'out-of-window') x.out++; else if (w.status === 'late') x.lt++; else x.unk++
     }
     if (m.size === 0) return []
     const keys = [...m.keys()]
@@ -135,8 +136,9 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
 
   const kpis = [
     { label: 'Chegaram', value: `${rows.length}/${expected}`, sub: `${arrivedPct}% dos esperados`, color: toneOf(arrivedPct, 80, 50), bar: arrivedPct },
-    { label: 'Pontualidade', value: punctual === null ? '—' : `${punctual}%`, sub: `${outOfWindow} fora da janela`, color: punctual === null ? C.muted : toneOf(punctual, 80, 50), bar: punctual ?? 0 },
-    { label: 'Atrasados', value: String(overdue.length), sub: `${waiting} ainda no prazo`, color: overdue.length ? C.bad : C.good },
+    { label: 'Pontualidade', value: punctual === null ? '—' : `${punctual}%`, sub: `${outOfWindow} fora da janela · ${lateArr} atrasados`, color: punctual === null ? C.muted : toneOf(punctual, 80, 50), bar: punctual ?? 0 },
+    { label: 'Chegaram atrasados', value: String(lateArr), sub: 'depois do horário de carregamento', color: lateArr ? C.bad : C.good },
+    { label: 'Em alerta', value: String(overdue.length), sub: `não chegaram e passou do prazo · ${waiting} ainda no prazo`, color: overdue.length ? C.alert : C.good },
     ...(hasApi ? [
       { label: 'Saíram', value: String(done.length), sub: pkgTotal ? `${pkgDone.toLocaleString('pt-BR')} de ${pkgTotal.toLocaleString('pt-BR')} pacotes` : '', color: C.good, bar: rows.length ? Math.round((done.length / rows.length) * 100) : 0 },
       { label: 'Nas mesas', value: String(atDock.length + calling.length), sub: `${calling.length} sendo chamados`, color: C.violet },
@@ -175,12 +177,13 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
               { label: 'Chamados', n: calling.length, c: C.warn },
               { label: 'Na fila', n: inLine.length, c: C.blue },
               { label: 'Não chegaram (no prazo)', n: waiting, c: C.none },
-              { label: 'Atrasados', n: overdue.length, c: C.bad },
+              { label: 'Em alerta', n: overdue.length, c: C.alert },
             ] : [
               { label: 'No prazo', n: onTime, c: C.good },
               { label: 'Fora da janela', n: outOfWindow, c: C.late },
+              { label: 'Chegaram atrasados', n: lateArr, c: C.bad },
               { label: 'Aguardando', n: waiting, c: C.none },
-              { label: 'Atrasados', n: overdue.length, c: C.bad },
+              { label: 'Em alerta', n: overdue.length, c: C.alert },
             ]
             return <><StackBar items={items} height={30} /><Legend items={items} /></>
           })()}
@@ -191,7 +194,8 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
               <span style={{ color: C.sub }}><b style={{ color: C.good }}>{onTime}</b> no prazo</span>
               <span style={{ color: C.sub }}><b style={{ color: C.late }}>{outOfWindow}</b> fora da janela</span>
-              <span style={{ color: C.sub }}><b style={{ color: C.bad }}>{overdue.length}</b> atrasados sem chegar</span>
+              <span style={{ color: C.sub }}><b style={{ color: C.bad }}>{lateArr}</b> chegaram atrasados</span>
+              <span style={{ color: C.sub }}><b style={{ color: C.alert }}>{overdue.length}</b> em alerta (sem chegar)</span>
             </div>
           </div>
         </Panel>
@@ -203,7 +207,7 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
           <div style={{ position: 'relative' }}>
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: 150, borderBottom: `1px solid ${C.border}` }}>
               {timeline.map(([slot, s]) => {
-                const tot = s.on + s.out + s.unk
+                const tot = s.on + s.out + s.lt + s.unk
                 const isNow = nowMin >= slot && nowMin < slot + 15
                 return (
                   <div key={slot} onMouseEnter={() => setHoverSlot(slot)} onMouseLeave={() => setHoverSlot(null)}
@@ -211,14 +215,15 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
                     {tot > 0 && <span style={{ fontSize: 10, color: C.sub }}>{tot}</span>}
                     <div style={{ width: '70%', maxWidth: 34, display: 'flex', flexDirection: 'column-reverse', gap: 2, height: `${(tot / tlMax) * 85}%` }}>
                       {s.on > 0 && <div style={{ flex: s.on, background: C.good, borderRadius: s.out + s.unk ? 2 : '4px 4px 2px 2px' }} />}
-                      {s.out > 0 && <div style={{ flex: s.out, background: C.late, borderRadius: s.unk ? 2 : '4px 4px 2px 2px' }} />}
+                      {s.out > 0 && <div style={{ flex: s.out, background: C.late, borderRadius: s.lt + s.unk ? 2 : '4px 4px 2px 2px' }} />}
+                      {s.lt > 0 && <div style={{ flex: s.lt, background: C.bad, borderRadius: s.unk ? 2 : '4px 4px 2px 2px' }} />}
                       {s.unk > 0 && <div style={{ flex: s.unk, background: C.none, borderRadius: '4px 4px 2px 2px' }} />}
                     </div>
                     {isNow && <div style={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: 0, borderLeft: `1px dashed ${C.blue}` }} title="agora" />}
                     {hoverSlot === slot && (
                       <div style={{ position: 'absolute', bottom: '100%', zIndex: 2, background: '#0a0c14', border: `1px solid ${C.border}`, borderRadius: 8, padding: '6px 9px', fontSize: 11, color: C.text, whiteSpace: 'nowrap', marginBottom: 4 }}>
                         <b>{minToHHMM(slot)}–{minToHHMM(slot + 15)}</b><br />
-                        <span style={{ color: C.good }}>●</span> {s.on} no prazo · <span style={{ color: C.late }}>●</span> {s.out} fora{s.unk ? ` · ${s.unk} s/ janela` : ''}
+                        <span style={{ color: C.good }}>●</span> {s.on} no prazo · <span style={{ color: C.late }}>●</span> {s.out} fora{s.lt ? ` · ${s.lt} atrasados` : ''}{s.unk ? ` · ${s.unk} s/ janela` : ''}
                       </div>
                     )}
                   </div>
@@ -231,7 +236,7 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
               ))}
             </div>
           </div>
-          <Legend items={[{ label: 'No prazo', n: onTime, c: C.good }, { label: 'Fora da janela', n: outOfWindow, c: C.late }]} />
+          <Legend items={[{ label: 'No prazo', n: onTime, c: C.good }, { label: 'Fora da janela', n: outOfWindow, c: C.late }, { label: 'Atrasados', n: lateArr, c: C.bad }]} />
         </Panel>
       )}
 
@@ -242,18 +247,18 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
             {letters.map(([l, g]) => {
               const items = [
                 { label: 'Saíram', n: g.done, c: C.good }, { label: 'Na mesa', n: g.dock, c: C.violet },
-                { label: 'Na fila', n: g.line, c: C.blue }, { label: 'Não chegaram', n: g.missing - g.late, c: C.none }, { label: 'Atrasados', n: g.late, c: C.bad },
+                { label: 'Na fila', n: g.line, c: C.blue }, { label: 'Não chegaram', n: g.missing - g.late, c: C.none }, { label: 'Em alerta', n: g.late, c: C.alert },
               ]
               return (
                 <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span style={{ width: 22, fontSize: 14, fontWeight: 800, color: C.text }}>{l}</span>
                   <div style={{ flex: 1 }}><StackBar items={items} height={18} /></div>
-                  <span style={{ width: 64, fontSize: 11, color: C.sub, textAlign: 'right' }}>{g.total - g.missing}/{g.total}{g.late ? <b style={{ color: C.bad }}> · {g.late}🔴</b> : ''}</span>
+                  <span style={{ width: 64, fontSize: 11, color: C.sub, textAlign: 'right' }}>{g.total - g.missing}/{g.total}{g.late ? <b style={{ color: C.alert }}> · {g.late}⚠</b> : ''}</span>
                 </div>
               )
             })}
           </div>
-          <Legend items={[{ label: 'Saíram', n: done.length, c: C.good }, { label: 'Na mesa', n: atDock.length + calling.length, c: C.violet }, { label: 'Na fila', n: inLine.length, c: C.blue }, { label: 'Não chegaram', n: waiting, c: C.none }, { label: 'Atrasados', n: overdue.length, c: C.bad }]} />
+          <Legend items={[{ label: 'Saíram', n: done.length, c: C.good }, { label: 'Na mesa', n: atDock.length + calling.length, c: C.violet }, { label: 'Na fila', n: inLine.length, c: C.blue }, { label: 'Não chegaram', n: waiting, c: C.none }, { label: 'Em alerta', n: overdue.length, c: C.alert }]} />
         </Panel>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
@@ -276,10 +281,10 @@ export default function CarregamentoDashboard({ rows, notArrived, nowMin, phoneM
       </div>
 
       {overdue.length > 0 && (
-        <Panel title={`🔴 Atrasados sem chegar (${overdue.length})`} sub="Passaram do prazo da letra e não entraram na fila" style={{ borderColor: 'rgba(239,68,68,.35)' }}>
+        <Panel title={`⚠ Em alerta (${overdue.length})`} sub="Passaram do prazo da letra e ainda não entraram na fila" style={{ borderColor: 'rgba(249,115,22,.35)' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
             {overdue.map(n => (
-              <div key={n.driverId} style={{ background: 'rgba(239,68,68,.06)', border: '1px solid rgba(239,68,68,.2)', borderRadius: 8, padding: '7px 10px' }}>
+              <div key={n.driverId} style={{ background: 'rgba(249,115,22,.06)', border: '1px solid rgba(249,115,22,.2)', borderRadius: 8, padding: '7px 10px' }}>
                 <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.name || n.driverId}</p>
                 <p style={{ margin: '2px 0 0', fontSize: 11, color: C.sub, fontFamily: 'monospace' }}>letra {n.letter || '—'} · prazo {minToHHMM(n.arriveByMin)}{n.arriveByMin != null ? ` · +${nowMin - n.arriveByMin} min` : ''}</p>
                 {phoneMap.get(n.driverId) && <p style={{ margin: '2px 0 0', fontSize: 11, color: C.muted, fontFamily: 'monospace' }}>{phoneMap.get(n.driverId)}</p>}

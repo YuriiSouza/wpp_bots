@@ -104,7 +104,18 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
     if (loading) return
     setLoading(true)
     try {
-      const entries = await fetchSpxQueue()
+      const fresh = await fetchSpxQueue()
+      // Soma com a fila já salva do turno: quem já apareceu na fila continua como "chegou",
+      // mesmo que o SPX já tenha tirado da lista (saiu, ou a fila virou para o próximo turno).
+      // Da fila atual só entra quem é deste turno (AT ou motorista das rotas dele).
+      const routes = routeStore.get(selectedDay, selectedShift) ?? []
+      const shiftAts = new Set(routes.map(r => r.atId).filter(Boolean))
+      const shiftDrivers = new Set<string>([...expected.keys()])
+      const mine = routes.length ? fresh.filter(e => (e.atId && shiftAts.has(e.atId)) || shiftDrivers.has(e.driverId)) : fresh
+      const k = (e: QueueEntry) => `${e.driverId}|${e.atId}`
+      const merged = new Map((queueStore.get(selectedDay, selectedShift)?.entries ?? []).map(e => [k(e), e]))
+      for (const e of mine) merged.set(k(e), e)
+      const entries = [...merged.values()]
       const name = `SPX · ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
       setError(null)
       setQueue({ entries, fileName: name })

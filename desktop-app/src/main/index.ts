@@ -212,7 +212,7 @@ ipcMain.handle('sheets-request', async (_event, { url, method, body, readOnly }:
   const tabMatch = url.match(/\/spreadsheets\/([^/]+)\/values\/([^?:/]+)/)
   if (tabMatch && !readOnly) {
     const [, sid, tabRaw] = tabMatch
-    const tabName = decodeURIComponent(tabRaw).replace(/:.*$/, '') // strip :clear etc
+    const tabName = decodeURIComponent(tabRaw).replace(/[!:].*$/, '') // strip !A1:D9 / :clear
     try { await ensureSheetTab(sid, tabName, token) } catch {}
   }
 
@@ -222,7 +222,12 @@ ipcMain.handle('sheets-request', async (_event, { url, method, body, readOnly }:
   } else {
     raw = await httpsPutPost(method, url, body ? JSON.stringify(body) : '', token)
   }
-  return JSON.parse(raw)
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { throw new Error(`Resposta inválida do Google Sheets: ${raw.slice(0, 200)}`) }
+  // Erro do Google (ex.: envio grande demais, sem permissão) não pode passar como sucesso
+  const err = (parsed as { error?: { message?: string; code?: number } })?.error
+  if (err) throw new Error(`Google Sheets${err.code ? ` (${err.code})` : ''}: ${err.message ?? 'erro'}`)
+  return parsed
 })
 
 // ─── Autenticação Google (OAuth por usuário) ──────────────────────────────────

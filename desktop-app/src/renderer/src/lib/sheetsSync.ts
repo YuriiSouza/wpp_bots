@@ -66,6 +66,7 @@ async function sheetsRequest(opts: {
 // ─── Push all spx:* localStorage to Sheets ───────────────────────────────────
 
 export const CHUNK = 45000 // limite do Sheets é 50k caracteres por célula
+const BATCH_CHARS = 2_000_000 // tamanho de cada envio
 
 export function buildRows(entries: [string, string][], now: string): string[][] {
   const rows: string[][] = [['key', 'part', 'value', 'exportedAt']]
@@ -133,8 +134,16 @@ export async function pushToSheets(): Promise<SyncReport> {
   const before = syncedEntries().size
   const merged = mergeIntoLocal(remote)
   const rows = buildRows([...merged], new Date().toISOString())
-  await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'POST', path: '/values/app-data:clear' })
-  await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'PUT', path: '/values/app-data?valueInputOption=RAW', body: { values: rows } })
+  // Grava em partes (o Google recusa envios grandes demais), sobrescrevendo por cima — sem limpar antes,
+  // para a planilha nunca ficar vazia se algo falhar no meio. Só no fim apaga as linhas que sobraram.
+  let start = 0
+  while (start < rows.length) {
+    let end = start, size = 0
+    while (end < rows.length && (end === start || size + rows[end][2].length < BATCH_CHARS)) { size += rows[end][2].length + 64; end++ }
+    await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'PUT', path: `/values/${encodeURIComponent(`app-data!A${start + 1}:D${end}`)}?valueInputOption=RAW`, body: { values: rows.slice(start, end) } })
+    start = end
+  }
+  await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'POST', path: `/values/${encodeURIComponent(`app-data!A${rows.length + 1}:D`)}:clear` })
   // Conferência: relê a planilha e compara chave a chave
   const check = await readRemote(cfg.spreadsheetId)
   const missing = [...merged].filter(([k, v]) => check.get(k) !== v).map(([k]) => k)

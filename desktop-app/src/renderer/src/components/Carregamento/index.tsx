@@ -169,6 +169,20 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
       setFillState({ running: false, done: 0, total: 0, msg: `⚠ ${e instanceof Error ? e.message : String(e)}` })
     }
   }
+  // Atualiza uma rota só (o motorista mudou no SPX): consulta a AT e grava o motorista atual
+  const [atBusy, setAtBusy] = useState<Record<string, 'busy' | 'ok' | 'err'>>({})
+  const refreshOneAt = async (atId: string) => {
+    if (!atId || atBusy[atId] === 'busy') return
+    setAtBusy(p => ({ ...p, [atId]: 'busy' }))
+    try {
+      const r = await fillRouteDriversFromSpx(selectedDay, selectedShift, [atId])
+      setAtBusy(p => ({ ...p, [atId]: r.failed.length ? 'err' : 'ok' }))
+      setRefreshTick(t => t + 1)
+    } catch {
+      setAtBusy(p => ({ ...p, [atId]: 'err' }))
+    }
+    setTimeout(() => setAtBusy(p => { const n = { ...p }; if (n[atId] !== 'busy') delete n[atId]; return n }), 3000)
+  }
   useEffect(() => {
     if (!shiftRoutes.length || shiftRoutes.some(r => r.assignedDriverId)) return
     const flag = `ui:carreg-fill:${selectedDay}:${selectedShift}`
@@ -480,7 +494,15 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
                         {n.status === 'waiting' && <Chip label="⏳ Aguardando" color="#fbbf24" bg="rgba(245,158,11,.12)" />}
                         {n.status === 'unknown-letter' && <Chip label="— sem gaiola" color="#94a3b8" bg="rgba(100,116,139,.12)" />}
                       </td>
-                      <td style={{ ...TD, fontFamily: 'monospace', color: '#94a3b8' }}>{n.atId || '—'}</td>
+                      <td style={{ ...TD, fontFamily: 'monospace', color: '#94a3b8', whiteSpace: 'nowrap' }}>
+                        {n.atId || '—'}
+                        {n.atId && (
+                          <button title="Buscar no SPX o motorista atual desta rota" onClick={() => void refreshOneAt(n.atId)} disabled={atBusy[n.atId] === 'busy'}
+                            style={{ marginLeft: 6, background: 'transparent', border: '1px solid #2d3048', borderRadius: 5, padding: '1px 6px', fontSize: 11, cursor: atBusy[n.atId] === 'busy' ? 'default' : 'pointer', color: atBusy[n.atId] === 'ok' ? '#4ade80' : atBusy[n.atId] === 'err' ? '#f87171' : '#94a3b8' }}>
+                            {atBusy[n.atId] === 'busy' ? '⏳' : atBusy[n.atId] === 'ok' ? '✓' : atBusy[n.atId] === 'err' ? '⚠' : '🔄'}
+                          </button>
+                        )}
+                      </td>
                       <td style={{ ...TD, color: '#94a3b8' }}>{n.cluster || '—'}</td>
                       <td style={{ ...TD, fontFamily: 'monospace', color: '#94a3b8' }}>{phoneMap.get(n.driverId) || '—'}</td>
                     </tr>

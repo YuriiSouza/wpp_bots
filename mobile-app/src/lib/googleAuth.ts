@@ -13,7 +13,12 @@ WebBrowser.maybeCompleteAuthSession()
 const ANDROID_CLIENT_ID = '196424894215-2s93ruclcqadgq9ukdcackmmn6nqq22d.apps.googleusercontent.com'
 const REVERSED = 'com.googleusercontent.apps.196424894215-2s93ruclcqadgq9ukdcackmmn6nqq22d'
 const REDIRECT_URI = AuthSession.makeRedirectUri({ native: `${REVERSED}:/oauthredirect` })
-const SCOPES = ['https://www.googleapis.com/auth/spreadsheets', 'openid', 'email']
+const SCOPES = [
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/drive.metadata.readonly', // listar a pasta de APKs p/ checar atualização
+  'openid',
+  'email',
+]
 
 const DISCOVERY: AuthSession.DiscoveryDocument = {
   authorizationEndpoint: 'https://accounts.google.com/o/oauth2/v2/auth',

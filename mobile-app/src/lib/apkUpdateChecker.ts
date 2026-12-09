@@ -1,14 +1,11 @@
-// Verifica no Drive se há um APK de versão maior que a instalada e, se houver,
-// devolve os dados para o app oferecer a atualização (o usuário baixa e instala).
+// Verifica nas Releases do GitHub (repo público, sem autenticação) se há um APK de
+// versão maior que a instalada e, se houver, devolve o link direto para download.
 import Constants from 'expo-constants'
-import { getValidAccessToken } from './googleAuth'
 
-// Pasta do Drive onde ficam os APKs (compartilhada com as contas autorizadas).
-const FOLDER_ID = '1ixkdH_rPgY8yIl4RshWkJtuvV9xlbfRW'
+const GITHUB_REPO = 'YuriiSouza/wpp_bots'
 
 export interface ApkUpdate {
   version: string
-  name: string
   url: string
   current: string
 }
@@ -27,29 +24,33 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
+interface GithubRelease {
+  tag_name: string
+  draft: boolean
+  prerelease: boolean
+  assets: { name: string; browser_download_url: string }[]
+}
+
 export async function checkApkUpdate(): Promise<ApkUpdate | null> {
   const current = Constants.expoConfig?.version ?? '0.0.0'
-  const token = await getValidAccessToken() // lança NOT_SIGNED_IN se não logado
 
-  const q = encodeURIComponent(`'${FOLDER_ID}' in parents and trashed=false`)
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  const data = (await res.json()) as { files?: { id: string; name: string }[]; error?: { message?: string } }
-  if (data.error) throw new Error(data.error.message ?? 'Erro ao listar a pasta de versões no Drive')
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`, {
+    headers: { Accept: 'application/vnd.github+json' },
+  })
+  if (!res.ok) throw new Error(`GitHub ${res.status}`)
+  const releases = (await res.json()) as GithubRelease[]
 
-  // Só APKs contam (a pasta também guarda os instaladores .exe do desktop).
-  let latest: { version: string; name: string; id: string } | null = null
-  for (const f of data.files ?? []) {
-    if (!/\.apk$/i.test(f.name)) continue
-    const m = f.name.match(/(\d+\.\d+\.\d+)/)
+  // Entre as releases com APK anexado, pega a de maior versão (a tag pode vir como "v1.3.2").
+  let best: { version: string; url: string } | null = null
+  for (const r of releases) {
+    if (r.draft) continue
+    const apk = r.assets?.find(a => /\.apk$/i.test(a.name))
+    if (!apk) continue
+    const m = (r.tag_name || '').match(/(\d+\.\d+\.\d+)/)
     if (!m) continue
-    if (!latest || compareVersions(m[1], latest.version) > 0) {
-      latest = { version: m[1], name: f.name, id: f.id }
-    }
+    if (!best || compareVersions(m[1], best.version) > 0) best = { version: m[1], url: apk.browser_download_url }
   }
 
-  if (!latest || compareVersions(latest.version, current) <= 0) return null
-  return { version: latest.version, name: latest.name, url: `https://drive.google.com/file/d/${latest.id}/view`, current }
+  if (!best || compareVersions(best.version, current) <= 0) return null
+  return { version: best.version, url: best.url, current }
 }

@@ -48,7 +48,7 @@ export default function Atribuicao() {
           sub="A fila é criada quando o Work Preference é importado (no PC) e sincronizada pela planilha. Você também pode colar as rotas do turno."
           action={{ label: '☁ Ir para Dados', href: '/dados' }}
         />
-        <View style={{ alignItems: 'center' }}><Btn variant="outline" onPress={() => setShowPaste(true)}>📋 Colar rotas</Btn></View>
+        <View style={{ alignItems: 'center' }}><Btn variant="outline" onPress={() => setShowPaste(true)}>📥 Atualizar rotas (link ou colar)</Btn></View>
       </View>
     )
   }
@@ -82,7 +82,7 @@ export default function Atribuicao() {
   const clusterCount = (c: string) => queueCounts.get(normCluster(c)) ?? 0
 
   const menuItems: { icon: string; label: string; color?: string; onPress: () => void }[] = [
-    { icon: '📋', label: 'Nova colagem', onPress: () => setShowPaste(true) },
+    { icon: '📥', label: 'Atualizar rotas (link/colar)', onPress: () => setShowPaste(true) },
     { icon: '＋', label: 'Reatribuir rota (AT)', color: C.green, onPress: () => setAddOpen(true) },
     { icon: '📥', label: 'Atribuir lote', color: C.blue, onPress: () => setBatchOpen(true) },
     { icon: '⬇', label: 'Copiar relação', onPress: async () => { const t = ns.relationText(); if (t) { await copy(t); notify('Relação copiada') } } },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, View } from 'react-native'
 import DayShiftBar from '@/components/DayShiftBar'
 import { Btn, C, Card, Chip, Empty, Input, PhoneActions, Row, Screen, Segmented, Sheet, Stat, StatRow, T, copy } from '@/components/ui'
@@ -8,6 +8,7 @@ import type { Shift } from '@/lib/globalConfig'
 import { routeStore } from '@/lib/routeStore'
 import { queueStore } from '@/lib/queueStore'
 import { computeLoadWindowMulti, extractLetter, minToHHMM, windowForLetterMulti, type LoadWindowConfig, type QueueEntry } from '@/lib/queueListParser'
+import { fetchSpxQueue, dockKey, getSpxCreds } from '@/lib/spxQueueFetcher'
 
 const DEFAULT_WINDOWS: Record<Shift, LoadWindowConfig[]> = {
   AM: [{ startCage: 'A', startTime: '05:30' }],
@@ -24,7 +25,9 @@ function readWindows(shift: Shift): LoadWindowConfig[] {
 
 export default function Carregamento() {
   const { registry, day, shift, version } = useAppData()
-  const [view, setView] = useState<'lista' | 'dashboard'>('lista')
+  const [view, setView] = useState<'lista' | 'dashboard' | 'mesas'>('lista')
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [spxLoading, setSpxLoading] = useState(false)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const windows = useMemo(() => readWindows(shift), [shift, version])
   const [winOpen, setWinOpen] = useState(false)
@@ -34,15 +37,39 @@ export default function Carregamento() {
   const [letterFilter, setLetterFilter] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [nowMin, setNowMin] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() })
+  const [nowTs, setNowTs] = useState(() => Math.floor(Date.now() / 1000))
 
   useEffect(() => {
-    const t = setInterval(() => { const d = new Date(); setNowMin(d.getHours() * 60 + d.getMinutes()) }, 30000)
+    const t = setInterval(() => { const d = new Date(); setNowMin(d.getHours() * 60 + d.getMinutes()); setNowTs(Math.floor(Date.now() / 1000)) }, 30000)
     return () => clearInterval(t)
   }, [])
   const saveWindows = (w: LoadWindowConfig[]) => localStorage.setItem(`spx:load-windows:${shift}`, JSON.stringify(w))
 
+  // Busca a fila direto do SPX (mesma sessão da Atribuição) e salva no turno atual.
+  const refreshFromSpx = useCallback(async () => {
+    if (!getSpxCreds()) { Alert.alert('SPX não configurado', 'Cole o cURL do SPX em Atribuição › ⋯ › Configurar SPX.'); return }
+    setSpxLoading(true)
+    try {
+      const entries = await fetchSpxQueue()
+      queueStore.save(day, shift, entries, 'SPX')
+      setRefreshTick(t => t + 1)
+    } catch (e) {
+      Alert.alert('Erro ao atualizar do SPX', e instanceof Error ? e.message : String(e))
+    } finally {
+      setSpxLoading(false)
+    }
+  }, [day, shift])
+
+  // Mesas em tempo real: com a tela de Mesas aberta, atualiza do SPX ao entrar e a cada 45s.
+  useEffect(() => {
+    if (view !== 'mesas' || !getSpxCreds()) return
+    const kick = setTimeout(() => { void refreshFromSpx() }, 0) // fora do corpo síncrono do effect
+    const t = setInterval(() => { void refreshFromSpx() }, 45000)
+    return () => { clearTimeout(kick); clearInterval(t) }
+  }, [view, refreshFromSpx])
+
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const queue = useMemo(() => queueStore.get(day, shift) as { entries: QueueEntry[]; fileName: string; importedAt: string } | null, [day, shift, version])
+  const queue = useMemo(() => queueStore.get(day, shift) as { entries: QueueEntry[]; fileName: string; importedAt: string } | null, [day, shift, version, refreshTick])
   const hasValidWindows = windows.some(w => w.startCage && w.startTime)
   const phoneMap = useMemo(() => new Map(registry.map(d => [d.id, (d.phoneNumber ?? '').replace(/\D/g, '')])), [registry])
 
@@ -126,6 +153,27 @@ export default function Carregamento() {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [rows, notArrived])
 
+  // Mesas: quem está ocupando cada mesa (at-dock) ou foi chamado para ela (calling).
+  const mesas = useMemo(() => {
+    const ent = queue?.entries ?? []
+    const byDock = new Map<string, QueueEntry[]>()
+    for (const e of ent) {
+      if (e.situation !== 'at-dock' && e.situation !== 'calling') continue
+      const k = dockKey(e.dock || '')
+      if (!k) continue
+      const arr = byDock.get(k) ?? []
+      arr.push(e)
+      byDock.set(k, arr)
+    }
+    const docks = [...byDock.entries()].sort((a, b) => {
+      const na = parseInt(a[0].match(/\d+/)?.[0] ?? '0', 10)
+      const nb = parseInt(b[0].match(/\d+/)?.[0] ?? '0', 10)
+      return na - nb || a[0].localeCompare(b[0])
+    })
+    const c = (s: string) => ent.filter(e => e.situation === s).length
+    return { docks, atDock: c('at-dock'), calling: c('calling'), waiting: c('waiting'), onHold: c('on-hold'), done: c('done') }
+  }, [queue])
+
   const doCopy = async (key: string, values: string[]) => {
     const clean = [...new Set(values.filter(Boolean))]
     if (!clean.length) return
@@ -165,12 +213,13 @@ export default function Carregamento() {
     <View style={{ gap: 10 }}>
       <T size={11} color={C.muted}>{queue ? `${queue.entries.length} na fila · ${queue.fileName}` : 'Sem QueueList para este turno'} · agora {minToHHMM(nowMin)}</T>
       <Row>
-        <Btn small variant="outline" onPress={() => setWinOpen(true)}>{`⏱ Janelas: ${winLabel}`}</Btn>
+        <Btn small variant="outline" loading={spxLoading} onPress={() => void refreshFromSpx()}>🔄 Atualizar do SPX</Btn>
+        <Btn small variant="outline" onPress={() => setWinOpen(true)}>{`⏱ ${winLabel}`}</Btn>
         {queue && <Btn small variant="outline" onPress={() => setReportOpen(true)}><T size={12} bold color="#a78bfa">📊 Report</T></Btn>}
-        {queue && <Btn small variant="danger" onPress={() => Alert.alert('Limpar fila', 'Remover a fila importada deste turno?', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Remover', style: 'destructive', onPress: () => queueStore.clear(day, shift) }])}>🗑</Btn>}
+        {queue && <Btn small variant="danger" onPress={() => Alert.alert('Limpar fila', 'Remover a fila deste turno?', [{ text: 'Cancelar', style: 'cancel' }, { text: 'Remover', style: 'destructive', onPress: () => { queueStore.clear(day, shift); setRefreshTick(t => t + 1) } }])}>🗑</Btn>}
       </Row>
       {!hasValidWindows && queue && <T size={12} color={C.yellow}>⚠ Defina pelo menos uma janela (gaiola + horário) para calcular os prazos.</T>}
-      {queue && <Segmented value={view} onChange={setView} options={[{ value: 'lista', label: 'Lista' }, { value: 'dashboard', label: '📊 Dashboard' }]} colors={{ lista: C.accent, dashboard: C.accent }} />}
+      {queue && <Segmented value={view} onChange={setView} options={[{ value: 'lista', label: 'Lista' }, { value: 'mesas', label: '🪑 Mesas' }, { value: 'dashboard', label: '📊 Dashboard' }]} colors={{ lista: C.accent, mesas: '#a78bfa', dashboard: C.accent }} />}
     </View>
   )
 
@@ -180,7 +229,42 @@ export default function Carregamento() {
       <Screen>
         {header}
         {!queue ? (
-          <Empty title="Sem QueueList deste turno." sub="Importe o QueueList no PC (Carregamento → Atualizar QueueList) e sincronize para acompanhar as chegadas aqui." />
+          <Empty title="Sem fila deste turno." sub="Toque em “Atualizar do SPX” para buscar a fila de carregamento agora, ou importe o QueueList no PC e sincronize." />
+        ) : view === 'mesas' ? (
+          <>
+            <StatRow>
+              <Stat label="🪑 Em mesa" value={mesas.atDock} color={'#a78bfa'} />
+              <Stat label="📣 Chamados" value={mesas.calling} color={C.yellow} />
+              <Stat label="⏳ Na fila" value={mesas.waiting} color={C.blue} />
+              <Stat label="⏸ Em espera" value={mesas.onHold} color="#fb923c" />
+              <Stat label="✅ Saíram" value={mesas.done} color={C.green} />
+            </StatRow>
+            <T size={11} color={C.dim}>{getSpxCreds() ? 'Atualiza do SPX a cada 45s.' : '⚠ Configure o SPX em Atribuição para atualizar em tempo real.'} · agora {minToHHMM(nowMin)}</T>
+            {mesas.docks.length === 0 ? (
+              <T color={C.muted} style={{ textAlign: 'center', paddingVertical: 30 }}>Nenhuma mesa em uso no momento.</T>
+            ) : mesas.docks.map(([dock, ents]) => (
+              <Card key={dock} style={{ borderColor: 'rgba(167,139,250,.35)' }}>
+                <Row style={{ justifyContent: 'space-between' }}>
+                  <T bold size={14} color={'#a78bfa'}>🪑 {dock}</T>
+                  <Chip label={ents.length > 1 ? `${ents.length} motoristas` : (ents[0].situation === 'at-dock' ? 'Na mesa' : 'Chamado')} color={ents[0].situation === 'at-dock' ? '#a78bfa' : C.yellow} />
+                </Row>
+                {ents.map(e => {
+                  const ts = e.situation === 'at-dock' ? (e.occupiedAt ?? 0) : (e.calledAt ?? 0)
+                  const mins = ts > 0 ? Math.max(0, Math.floor((nowTs - ts) / 60)) : null
+                  return (
+                    <View key={e.driverId + e.atId} style={{ gap: 2, borderTopWidth: ents.length > 1 ? 1 : 0, borderTopColor: C.line, paddingTop: ents.length > 1 ? 6 : 0 }}>
+                      <Row style={{ justifyContent: 'space-between' }}>
+                        <T bold style={{ flex: 1 }}>{e.driverName || e.driverId}</T>
+                        {mins !== null && <T size={12} bold color={e.situation === 'at-dock' ? (mins >= 20 ? C.red : mins >= 12 ? C.yellow : C.green) : (mins >= 5 ? C.red : C.yellow)}>{e.situation === 'at-dock' ? `${mins} min na mesa` : `chamado há ${mins} min`}</T>}
+                      </Row>
+                      <T size={11} color={C.sub}>{e.atId || '—'} · {e.cluster || '—'}{e.plate ? ` · ${e.plate}` : ''}{e.letter ? ` · letra ${e.letter}` : ''}</T>
+                      <PhoneActions phone={phoneMap.get(e.driverId) || null} />
+                    </View>
+                  )
+                })}
+              </Card>
+            ))}
+          </>
         ) : view === 'dashboard' ? (
           <>
             <StatRow>

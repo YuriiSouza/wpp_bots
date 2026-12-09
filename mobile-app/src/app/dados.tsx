@@ -1,9 +1,14 @@
 import { router } from 'expo-router'
+import { useState } from 'react'
+import { Alert } from 'react-native'
 import { Btn, C, Card, Row, Screen, T } from '@/components/ui'
 import { useAppData } from '@/lib/appData'
 import { useSync } from '@/lib/sync'
 import { routeStore } from '@/lib/routeStore'
 import { noShowQueueStore } from '@/lib/noShowQueueStore'
+import { importReport, REPORT_LABEL, type ReportKind } from '@/lib/fileImport'
+
+const IMPORT_KINDS: ReportKind[] = ['drivers', 'workpref', 'callup', 'forward']
 
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : null)
 
@@ -11,6 +16,21 @@ export default function Dados() {
   const d = useAppData()
   const sync = useSync()
   const routeSets = routeStore.list()
+  const [importing, setImporting] = useState<ReportKind | null>(null)
+
+  const doImport = async (kind: ReportKind) => {
+    setImporting(kind)
+    try {
+      const msg = await importReport(kind)
+      if (kind === 'workpref') d.rebuildQueues()
+      Alert.alert('Importado ✓', msg)
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e)
+      if (m !== 'cancelado') Alert.alert('Falha ao importar', m)
+    } finally {
+      setImporting(null)
+    }
+  }
 
   const reports: { label: string; ok: boolean; detail: string }[] = [
     { label: '📊 Rotas (DS)', ok: !!d.ds, detail: d.ds ? `${d.ds.result.drivers.length} motoristas · ${d.ds.fileName}` : 'não carregado' },
@@ -40,7 +60,13 @@ export default function Dados() {
       </Card>
 
       <T size={11} bold color={C.muted}>RELATÓRIOS</T>
-      <T size={11} color={C.dim}>Os relatórios são importados no app do PC (tela Uploads) e enviados para a planilha. Aqui eles chegam prontos.</T>
+      <T size={11} color={C.dim}>Importe os relatórios baixados aqui no celular, ou deixe o PC importar e sincronizar pela planilha.</T>
+      <Card>
+        <T bold size={13}>📥 Importar arquivo baixado</T>
+        {IMPORT_KINDS.map(k => (
+          <Btn key={k} small variant="outline" loading={importing === k} disabled={!!importing} onPress={() => void doImport(k)}>{`📄 ${REPORT_LABEL[k]}`}</Btn>
+        ))}
+      </Card>
       {reports.map(r => (
         <Card key={r.label}>
           <Row style={{ justifyContent: 'space-between' }}>

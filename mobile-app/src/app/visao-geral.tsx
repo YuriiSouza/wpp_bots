@@ -25,10 +25,9 @@ function normalizeVehicle(v?: string | null) {
   return s.toUpperCase()
 }
 
+// Usa o "Tipo de veículo" do relatório de Roteirização por Turno (sem calcular por volume/GG).
 function vehicleRequired(r: LocalRoute) {
-  if ((r.volume ?? 0) > 700 || (r.gg ?? 0) > 1) return 'FIORINO'
-  if (normalizeVehicle(r.scheduledVehicle) === 'MOTO') return 'MOTO'
-  return 'PASSEIO'
+  return normalizeVehicle(r.scheduledVehicle) || 'PASSEIO'
 }
 
 const vColor = (v: string) => (v === 'FIORINO' ? C.yellow : v === 'MOTO' ? C.pink : C.sub)

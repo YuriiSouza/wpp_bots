@@ -3,7 +3,8 @@ import { routeStore } from '@/lib/routeStore'
 import { FlatList, Linking, Pressable, ScrollView, View } from 'react-native'
 import DayShiftBar from '@/components/DayShiftBar'
 import { Btn, C, Card, Chip, Input, NeedsData, Row, Screen, Segmented, Sheet, T, copy } from '@/components/ui'
-import { HBar, Legend, StackBar } from '@/components/HBar'
+import { HBar, Legend } from '@/components/HBar'
+import { Donut } from '@/components/Charts'
 import { useAppData } from '@/lib/appData'
 import { calcRodizio, driverMatchesShift, getGlobalConfig, type Shift } from '@/lib/globalConfig'
 import { calculatePriorityScore, daysSinceLastRoute, declineRatePercent } from '@/lib/priorityScore'
@@ -92,12 +93,17 @@ function Dashboard({ drivers }: { drivers: EnrichedDriver[] }) {
   }
   const matrix = [...cm.entries()].map(([cluster, row]) => ({ cluster, row, total: [...row.values()].reduce((a, b) => a + b, 0) })).sort((a, b) => b.total - a.total)
   const bars = (items: { label: string; value: number; color: string }[]) => items.map(i => <HBar key={i.label} name={i.label} count={i.value} max={total} color={i.color} />)
-  const stack = (items: { label: string; value: number; color: string }[]) => (
-    <>
-      <StackBar parts={items.map(i => ({ key: i.label, value: i.value, color: i.color }))} />
-      <Legend items={items.filter(i => i.value > 0).map(i => ({ label: i.label, value: `${i.value} · ${total ? Math.round((i.value / total) * 100) : 0}%`, color: i.color }))} />
-    </>
-  )
+  const stack = (items: { label: string; value: number; color: string }[]) => {
+    const t = items.reduce((s, i) => s + i.value, 0)
+    return (
+      <Row style={{ alignItems: 'center', gap: 14 }}>
+        <Donut size={110} thickness={16} parts={items.map(i => ({ key: i.label, value: i.value, color: i.color }))} center={<T bold size={18}>{t}</T>} />
+        <View style={{ flex: 1 }}>
+          <Legend items={items.filter(i => i.value > 0).map(i => ({ label: i.label, value: `${i.value} · ${total ? Math.round((i.value / total) * 100) : 0}%`, color: i.color }))} />
+        </View>
+      </Row>
+    )
+  }
   return (
     <View style={{ gap: 12 }}>
       <Panel title={`Status — ${total} motoristas (${status[0].value} disponíveis)`}>{stack(status)}</Panel>

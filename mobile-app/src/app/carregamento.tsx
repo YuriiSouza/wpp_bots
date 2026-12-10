@@ -3,6 +3,7 @@ import { Alert, View } from 'react-native'
 import DayShiftBar from '@/components/DayShiftBar'
 import { Btn, C, Card, Chip, Empty, Input, PhoneActions, Row, Screen, Segmented, Sheet, Stat, StatRow, T, copy } from '@/components/ui'
 import { Legend, StackBar } from '@/components/HBar'
+import { Donut, Ring } from '@/components/Charts'
 import { useAppData } from '@/lib/appData'
 import type { Shift } from '@/lib/globalConfig'
 import { routeStore } from '@/lib/routeStore'
@@ -278,9 +279,22 @@ export default function Carregamento() {
               {waitAvg !== null && <Stat label="Espera média" value={`${waitAvg}min`} color={waitAvg >= 60 ? C.red : waitAvg >= 30 ? C.yellow : C.green} sub={`máx ${Math.max(...waitVals)}min`} />}
             </StatRow>
             <Card>
+              <Row style={{ justifyContent: 'space-around', alignItems: 'center' }}>
+                <View style={{ alignItems: 'center', gap: 4 }}><Ring value={pct(rows.length)} color={pct(rows.length) >= 80 ? C.green : pct(rows.length) >= 50 ? C.yellow : C.red} /><T size={10} color={C.muted}>Chegaram</T></View>
+                <View style={{ alignItems: 'center', gap: 4 }}><Ring value={punctual} color={punctual >= 80 ? C.green : punctual >= 50 ? C.yellow : C.red} /><T size={10} color={C.muted}>Pontualidade</T></View>
+              </Row>
+            </Card>
+            <Card>
               <T bold size={12}>Distribuição geral</T>
-              <StackBar parts={segs.map(s => ({ key: s.label, value: s.n, color: s.c }))} />
-              <Legend items={segs.map(s => ({ label: s.label, value: `${s.n} (${pct(s.n)}%)`, color: s.c }))} />
+              <Row style={{ alignItems: 'center', gap: 14 }}>
+                <Donut
+                  parts={segs.map(s => ({ key: s.label, value: s.n, color: s.c }))}
+                  center={<><T bold size={20}>{total}</T><T size={9} color={C.dim}>na fila</T></>}
+                />
+                <View style={{ flex: 1 }}>
+                  <Legend items={segs.map(s => ({ label: s.label, value: `${s.n} (${pct(s.n)}%)`, color: s.c }))} />
+                </View>
+              </Row>
             </Card>
             <Card>
               <T bold size={12}>Por letra</T>

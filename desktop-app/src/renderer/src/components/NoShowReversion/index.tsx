@@ -1916,7 +1916,6 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
     setFioStopped('')
     const results: { atId: string; driverId: string; name: string; spxOk?: boolean; spxMsg?: string }[] = []
     const applied = new Map<string, LocalDriver>()
-    let failStreak = 0
     for (const [atId, driver] of fiorino.assignments) {
       let spxOk: boolean | undefined
       let spxMsg: string | undefined
@@ -1928,16 +1927,10 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
       results.push({ atId, driverId: driver.driverId, name: driver.name, spxOk, spxMsg })
       setFioResults([...results])
       if (spxOk === false) {
-        // Falhou no SPX: a rota continua disponível e o motorista continua na fila para tentar de novo
-        failStreak++
-        const sessionLike = /login|sess|expir|token|csrf|401|403|cookie|credencia|curl/i.test(spxMsg ?? '')
-        if (sessionLike || failStreak >= 2) {
-          setFioStopped(`Parei para não perder o resto: ${spxMsg}. Atualize o cURL do SPX e clique em Atribuir de novo — só o que faltou será enviado.`)
-          break
-        }
+        // Falhou no SPX: a rota segue disponível e o motorista na fila. Não paramos o lote —
+        // as falhas aparecem no fim, com o botão "Repetir as que falharam".
         continue
       }
-      failStreak = 0
       applied.set(atId, driver)
       setRoutesState(prev => prev.map(r => r.atId === atId
         ? { ...r, status: 'ATRIBUIDA' as const, assignedDriverId: driver.driverId, assignedDriverName: driver.name }

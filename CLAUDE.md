@@ -25,6 +25,7 @@
 # Segurança e privacidade
 - **Nunca** colocar no código ou no git: cookies/cURL do SPX, `google-oauth.local.json`, `mobile-app/service-account.local.json`, `backend/credentials/`, `.env` com segredos, tokens. Rodar `bash scripts/check-secrets.sh` antes de commitar. Nunca pedir credenciais no chat.
 - Dados pessoais: nome, telefone, placa, CNH, data de nascimento, ID e localização de entregas de motoristas/destinatários. Podem ficar no aparelho e na planilha de sync do próprio usuário. **Não** podem ir para logs públicos, commits, issues, README, dados demo ou serviços de terceiros.
+- Fotos da câmera das mesas (`local:dock-arrivals:*`, disco) mostram pessoas: nunca sincronizar, enviar ou commitar; respeitar a retenção configurada.
 - Chaves LOCAL_ONLY (`spx:credentials`, `spx:sheets-config`, `spx:header`) nunca sincronizam.
 - Toda chamada externa com timeout e erro tratado (padrão: `spxRequest` em `desktop-app/src/main/index.ts`). Validar dado vindo de CSV/planilha/SPX (colunas por nome de cabeçalho, IDs normalizados).
 - Gravações no SPX: espaçar (antirrobô 90309999), parar em erro de sessão.

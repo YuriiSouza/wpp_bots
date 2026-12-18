@@ -1,6 +1,6 @@
 {
   "name": "spx-analytics",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "SPX/Shopee Express Delivery Analytics Desktop App",
   "main": "./out/main/index.js",
   "type": "module",
@@ -21,6 +21,7 @@
     "axios": "^1.20.0",
     "electron-updater": "^6.3.9",
     "leaflet": "^1.9.4",
+    "onnxruntime-web": "^1.31.1",
     "papaparse": "^5.4.1",
     "recharts": "^2.10.3",
     "xlsx": "^0.18.5"
@@ -57,7 +58,10 @@
       "!release/**/*"
     ],
     "mac": {
-      "target": "dmg"
+      "target": "dmg",
+      "extendInfo": {
+        "NSCameraUsageDescription": "A câmera é usada para ver os veículos chegando nas mesas de carregamento."
+      }
     },
     "win": {
       "target": "nsis",

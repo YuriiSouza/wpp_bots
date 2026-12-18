@@ -258,6 +258,16 @@ ipcMain.on('disk:keys', (e, prefix: string) => {
 
 ipcMain.handle('app-version', () => app.getVersion())
 
+// IPC: arquivos do detector de veículos (câmera das mesas). Lidos aqui porque a página roda em file://,
+// onde o fetch não lê arquivos. Funciona igual em dev e dentro do app.asar instalado.
+ipcMain.handle('detector:assets', () => {
+  const root = app.getAppPath()
+  return {
+    model: fs.readFileSync(join(root, 'resources', 'models', 'yolox_nano.onnx')),
+    wasm: fs.readFileSync(join(root, 'node_modules', 'onnxruntime-web', 'dist', 'ort-wasm-simd-threaded.wasm')),
+  }
+})
+
 // ─── Auto-update via GitHub Releases (electron-updater) ───────────────────────
 
 function sendToRenderer(channel: string, payload?: unknown): void {

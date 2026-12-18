@@ -2,7 +2,7 @@
 
 > Mapa do projeto para alterações rápidas: **o que existe, onde fica e quais regras de negócio valem**.
 > Atualize este arquivo sempre que uma regra mudar. Sem credenciais aqui (veja §9).
-> Estado: desktop **1.7.0**, mobile **1.3.1** (dez/2026).
+> Estado: desktop **1.7.2**, mobile **1.7.1** (dez/2026).
 
 ---
 
@@ -56,7 +56,7 @@ Menu lateral (`App.tsx:71-84`), estado global de **dia** (`selectedDay`) e **tur
 | Disponibilidade | `disponibilidade` | `components/Disponibilidade/` (+ `Rotatividade.tsx`) | Quem está disponível no dia/turno (Work Preference), rodízio, rotatividade |
 | Call Up | `callup` | `components/CallUp/` (`Dashboard.tsx`, `RiscoRecusa.tsx`) | Aceite/recusa, 1ª chamada por AT, risco de recusa, contatados |
 | Atribuição | `noshow` | `components/NoShowReversion/` (3,4k linhas) + `VehicleSwap.tsx` | **Núcleo**: reatribuição de rotas recusadas, First Convocation (Fiorino, Novatos, 3PL, Sem motorista), lote, report |
-| Carregamento | `carregamento` | `components/Carregamento/` (`Dashboard.tsx`, `Urgentes.tsx`) | Fila de carregamento ao vivo, status de chegada por letra, mesas |
+| Carregamento | `carregamento` | `components/Carregamento/` (`Dashboard.tsx`, `Urgentes.tsx`) | Fila de carregamento ao vivo, status de chegada por letra, mesas, **câmera das mesas** (`Camera.tsx`) |
 | Pacotes | `pacotes` | `components/ForwardOrder/` | Pacotes em aberto (Delivering/OnHold), críticos, agências, mapa |
 | Volumosos | `volumosos` | `components/Volumosos/` | Sugestão de rota Fiorino p/ BR volumoso; rotas Fiorino saindo com Passeio |
 | EHA | `eha` | `components/Eha/` | Pacotes "EHA – Não coube no veículo" cruzados com a roteirização |
@@ -166,7 +166,7 @@ npx vitest run                               # testes (src/__tests__)
 - Rotas mostradas: recusadas/sem resposta no Call Up do turno (+ ATs coladas `spx:noshow-forced`, − ignoradas `spx:noshow-ignored`). Rota ATRIBUIDA recusada volta a disponível **uma vez** por recusa (`spx:noshow-returned`).
 
 **Sub-abas do First Convocation**:
-- **Fiorino**: AM com modos obrigatórias / maximizar / só AM; PM1/PM2 só disponíveis ou possibilitar dobras. Rotas que exigem Fiorino = "Tipo de veículo" Fiorino/Van. Fiorinos ordenados por score, depois dias sem rota. Gravação no SPX **para no erro de sessão ou após 2 falhas seguidas** (comportamento v1.6.2, por decisão do usuário).
+- **Fiorino**: AM com modos obrigatórias / maximizar / só AM; PM1/PM2 só disponíveis ou possibilitar dobras. Rotas que exigem Fiorino = "Tipo de veículo" Fiorino/Van. Fiorinos ordenados por score, depois dias sem rota. Gravação no SPX **não para nas falhas**: envia tudo e, no fim, oferece "↻ Repetir as que falharam" (mudou em `c37861b`, v1.7.1).
 - **Novatos**: sugestão por região do Work Preference; log em `spx:novatos-log:DIA:TURNO`.
 - **3PL**: rota → transportadora (agência ≠ frota própria) a partir da mensagem (§4.9).
 - **Sem motorista**: atribuição rota a rota; "atribuir tudo" guarda falhas, **tenta de novo 3 rodadas no fim** e oferece "↻ Repetir as que falharam".
@@ -191,6 +191,16 @@ npx vitest run                               # testes (src/__tests__)
 - Sem motoristas nas rotas → preenche via SPX uma vez por turno (`ui:carreg-fill:DIA:TURNO` no sessionStorage); botão geral e 🔄 por rota (`refreshOneAt`).
 - **Mesas**: vermelho se o motorista foi chamado há ≥ 2 min (`CALL_LIMIT_MIN`). Histórico `spx:dock-history:DIA`.
 - **Urgentes** (`Urgentes.tsx`): pacotes EHA + marcados à mão (`spx:urgentes:DIA:TURNO`) destacam a rota.
+
+### 4.7.1 Câmera das mesas — `Carregamento/Camera.tsx` + `lib/dockCamera.ts` + `lib/vehicleDetector.ts` + `lib/yolox.ts`
+Objetivo: medir quanto o motorista **realmente** demorou para encostar na mesa depois de chamado, com foto como prova.
+- Webcam do computador (`getUserMedia`) → a cada **500 ms** (`DETECT_INTERVAL_MS`) o **YOLOX-nano** (Apache-2.0, `desktop-app/resources/models/yolox_nano.onnx`, 416×416) roda local via `onnxruntime-web` (WASM, 1 thread, ~160 ms/quadro). Classes COCO de veículo: carro, moto, ônibus, caminhão (`VEHICLE_CLASSES`). Retângulo azul + rótulo e confiança no vídeo.
+- **Vagas**: desenhadas pelo usuário sobre o vídeo (✏ Editar vagas), em frações da imagem, cada uma ligada a uma mesa escolhida numa lista de **Mesa 1 a Mesa 14** (`DOCK_OPTIONS`; uma vaga por mesa; comparado com a fila por `dockKey`). Veículo está na vaga se o **centro** da caixa cai dentro dela (câmera alta, caixa vaza para a vizinha).
+- Estados da vaga (`stepBays`): livre (cinza) → chegando (amarelo) → **ocupada** (verde) após `dwellSec` (padrão 5 s) contínuos → saindo (amarelo) → livre após `leaveSec` (10 s) sem veículo. A hora da chegada é quando o veículo **apareceu**, não quando confirmou.
+- **Casamento com o SPX** (`matchCall`): chamada (`calledAt`) mais recente para a mesma mesa entre 2 h antes e 1 min depois da chegada. **Demora = chegada − chamada** (s). Sem chamada: tenta de novo a cada atualização da fila por 30 min; a fila é atualizada a cada 45 s enquanto a câmera roda.
+- Atraso: demora ≥ `lateMin` (padrão 5 min) fica vermelho. Histórico do dia ordenado pela maior demora, com foto JPEG de 480 px.
+- Configurações (câmera, vagas, confiança mín. 30%, tempos, retenção 30 dias) em `local:dock-cam:config`.
+- Detector lido pelo main (`detector:assets`): a página roda em `file://`, onde `fetch` não lê arquivos.
 
 ### 4.8 Outras regras
 - **Alertas do perfil** (`crossAnalysis.ts`): vermelho = blocklist SPX, CNH vencida/<30 d, crítico em pacotes, DS < 0,7 e piorando; amarelo = aceite < 50% (≥ 5 chamadas), KYC > 180 d, DS < 0,8, pacote pendente, > 3 timeouts.
@@ -220,6 +230,8 @@ Linhas `AM`/`PM1`/`PM2` mudam o turno; `"2 Região"` ou `"Região = 2"`; "sem di
 | `local:ds-routes` | Histórico compacto rota a rota (Novatos) |
 | `local:ct:DIA:TURNO` | **Disco** — pacotes CT por rota (mapa) |
 | `local:eha-base` | Cache da base EHA |
+| `local:dock-cam:config` | Câmera das mesas: câmera, vagas, limites (só neste computador) |
+| `local:dock-arrivals:DIA` | **Disco** — chegadas nas mesas com foto; apagado após `retentionDays`; **não sincroniza** |
 | `spx:routes:DIA:TURNO`, `spx:overrides:DIA:TURNO` | Rotas do turno e trocas manuais |
 | `spx:noshow-queue:TURNO` | Fila de motoristas da Atribuição |
 | `spx:noshow-manual-blocks`, `-ignored:*`, `-forced:*`, `-returned:*` | Estado da Atribuição |
@@ -264,6 +276,8 @@ Next.js admin. Páginas em `app/dashboard/*` (audit, blocklist, bot-health, driv
 4. Commit (`fix|feat: ...; vX.Y.Z`), tag anotada `vX.Y.Z`, push de main + tag.
 5. Workflow `release-desktop.yml` (windows-latest, Node 20): recria `google-oauth.local.json` do secret `GOOGLE_OAUTH_JSON`, `npm run build`, `electron-builder --win --publish always`. Acompanhar com `gh run` (rerun se falhar) e `gh release view vX.Y.Z`.
 6. O app avisa a atualização pelo electron-updater.
+
+**Desktop e mobile andam na mesma versão** desde a 1.7.1 (uma release com `.exe` e `.apk`; o APK é gerado no Windows e anexado à release à mão).
 
 **Mobile**: subir `version` + `versionCode` em `app.json`/`package.json`; gerar APK no Windows.
 
@@ -330,6 +344,7 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 | Google Sheets | `main` `sheets-request` com token do usuário | **a verificar** (sem timeout explícito visto) | lança erro; envio para no 1º erro sem apagar a planilha |
 | Google OAuth | `main/googleAuth.ts` | **a verificar** | login falha com mensagem |
 | GitHub Releases | electron-updater | padrão da lib | `updater:error` |
+| Webcam | `Carregamento/Camera.tsx` | — | mensagem na tela; detecção 100% local |
 | OpenStreetMap (tiles) | `RotaDetalhe`, `ForwardOrder` (Leaflet) | navegador | mapa sem fundo |
 
 ## 12. Constantes
@@ -356,6 +371,12 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 | `CHUNK` | 45 000 caracteres | `lib/sheetsSync.ts` | fatia por célula |
 | `BATCH_CHARS` | 2 000 000 | `lib/sheetsSync.ts` | tamanho de cada envio |
 | `AUTO_PUSH_DELAY` | 4 000 ms | `mobile-app/src/lib/sync.tsx` | envio automático |
+| `DETECT_INTERVAL_MS` | 500 ms | `Carregamento/Camera.tsx` | intervalo entre detecções |
+| `QUEUE_REFRESH_MS` | 45 000 ms | `Carregamento/Camera.tsx` | atualização da fila com a câmera ligada |
+| `REMATCH_WINDOW_MS` | 30 min | `Carregamento/Camera.tsx` | casar chegada sem chamada |
+| `MATCH_BEFORE_MS` / `MATCH_AFTER_MS` | 2 h / 1 min | `lib/dockCamera.ts` | janela da chamada que trouxe o veículo |
+| `DEFAULT_CAMERA_CONFIG` | confiança 0,3; parado 5 s; saída 10 s; atraso 5 min; 30 dias | `lib/dockCamera.ts` | padrões da câmera |
+| `YOLOX_INPUT` / NMS | 416 px / 0,45 | `lib/yolox.ts` | entrada do modelo / sobreposição |
 | `CONCURRENCY` | 2 | `lib/spxAtDetailFetcher.ts` | detalhes de AT em paralelo |
 | `PAGE_SIZE` | 500 (WorkPref, CallUp, fila) / 100 (ForwardOrder, BR assignment) | `lib/spx*Fetcher.ts` | paginação SPX |
 | timeouts SPX | 30 000 / 15 000 ms | `src/main/index.ts` | POST / GET |
@@ -381,7 +402,6 @@ Pendentes:
 2. Parse de data `DD-MM-YYYY` em `forwardOrderParser`, `brAssignmentParser`, `globalConfig.calcRodizio`, `priorityScore.daysSinceLastRoute` — formatos de saída diferentes; não unificado.
 3. Cabeçalhos da gravação `reassign` (`NoShowReversion`, `features/noshow/logic.ts`) e do detalhe de AT (`spxAtDetailFetcher`, sem `x-sap-*` de propósito) seguem próprios.
 4. `Btn/Chip/Modal` locais em várias telas.
-5. `mobile-app/src/app/visao-geral.tsx` `vehicleRequired` calcula Fiorino por volume/GG (> 700 L ou GG > 1), diferente do desktop, que usa o "Tipo de veículo" da roteirização — **a verificar** qual regra vale.
 
 **Código morto / desatualizado**
 10. `routeStore.migrateOldRoutes` e chaves `spx:noshow-routes-*` (formato antigo) — **a verificar** se ainda há dados nesse formato.
@@ -399,6 +419,11 @@ Pendentes:
 18. `sheets-request` sem timeout explícito (**a verificar**).
 
 **Typecheck do desktop**: `tsconfig.web.json` tem **26 erros antigos** (imports sem uso em `App.tsx`, tipos do Recharts em `Dashboard/charts`, `DriverMeta` etc.). Não é zero; ao validar, conferir que o número não aumentou.
+
+**Câmera das mesas**
+- Precisão com a câmera **alta (vista de cima)** não validada: o YOLOX foi treinado com fotos de lado — **a verificar no hub**. O pilar central esconde parte das vagas 9–10.
+- O instalador leva o WASM do onnxruntime duas vezes (~15 MB cada): `node_modules/onnxruntime-web/dist` (lido pelo main) e `out/renderer/assets` (emitido pelo Vite).
+- Fotos mostram pessoas (motoristas/funcionários): ficam só no disco deste computador (LGPD) e são apagadas após a retenção.
 
 **Riscos funcionais**
 19. Sync mescla listas pelo 1º campo de identidade; dado apagado num computador "volta" ao receber de outro.

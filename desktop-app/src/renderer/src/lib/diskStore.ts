@@ -38,6 +38,10 @@ export const diskStore = {
     try { for (const k of Object.keys(localStorage)) if (k.startsWith('local:ct:')) out.add(k) } catch { /* */ }
     return [...out]
   },
+  /** Nomes de arquivo (chave com ':' trocado por '_') que começam com o prefixo já convertido. */
+  fileKeys(prefix: string): string[] {
+    return bridge()?.keys(prefix.replace(/[^a-zA-Z0-9._-]/g, '_')) ?? []
+  },
   remove(key: string) {
     bridge()?.set(key, null)
     try { localStorage.removeItem(key) } catch { /* */ }

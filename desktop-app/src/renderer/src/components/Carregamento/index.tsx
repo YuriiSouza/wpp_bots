@@ -8,6 +8,7 @@ import { routeStore } from '../../lib/routeStore'
 import { fillRouteDriversFromSpx } from '../../lib/fillRouteDrivers'
 import { queueStore } from '../../lib/queueStore'
 import CarregamentoDashboard from './Dashboard'
+import CameraView from './Camera'
 import { useUrgentes, UrgentBadge, type UrgentInfo } from './Urgentes'
 import { fetchSpxQueue, dockKey, SITUATION_LABEL, type QueueSituation } from '../../lib/spxQueueFetcher'
 import { computeLoadWindowMulti, windowForLetterMulti, extractLetter, minToHHMM, type QueueEntry, type LoadWindowConfig } from '../../lib/queueListParser'
@@ -239,7 +240,7 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
   const shownNotArrived = notArrived.filter(n => inLetter(n.letter) && (!q || norm(n.name).includes(q) || n.driverId.includes(q) || norm(n.atId).includes(q)))
   const letterRows = rows.filter(({ e }) => inLetter(e.letter))
   const letterNotArrived = notArrived.filter(n => inLetter(n.letter))
-  const [activeView, setActiveView] = useState<'lista' | 'dashboard' | 'mesas'>('lista')
+  const [activeView, setActiveView] = useState<'lista' | 'dashboard' | 'mesas' | 'camera'>('lista')
   const [showWindows, setShowWindows] = useState(false)
 
   // Quebra por letra (chegaram + não chegaram)
@@ -332,18 +333,20 @@ export default function Carregamento({ registry, selectedDay, selectedShift, for
       {shiftRoutes.length > 0 && <AlertaDisponibilidade routes={shiftRoutes} registry={registry} shift={selectedShift} issues={availIssues} />}
       {shiftRoutes.length > 0 && <AlertaPacotes list={pendingPk} forwardOrder={forwardOrder} shift={selectedShift} />}
 
-      {/* Tab bar — só exibe quando há dados */}
-      {queue && (
+      {/* Tab bar — a câmera funciona mesmo sem a fila carregada */}
+      {(
         <div style={{ display: 'flex', borderBottom: '1px solid #2d3048', flexShrink: 0, paddingLeft: 20 }}>
-          {(['lista', 'mesas', 'dashboard'] as const).map(v => (
+          {(queue ? (['lista', 'mesas', 'dashboard', 'camera'] as const) : (['lista', 'camera'] as const)).map(v => (
             <button key={v} onClick={() => setActiveView(v)} style={{ padding: '8px 16px', fontSize: 12, fontWeight: 600, border: 'none', borderBottom: activeView === v ? '2px solid #7c3aed' : '2px solid transparent', background: 'transparent', color: activeView === v ? '#e2e8f0' : '#8892a4', cursor: 'pointer' }}>
-              {v === 'lista' ? `📋 Motoristas (${rows.length + notArrived.length})` : v === 'mesas' ? `🪑 Mesas${queue.entries.some(e => e.situation === 'at-dock' || e.situation === 'calling') ? ` (${queue.entries.filter(e => e.situation === 'at-dock' || e.situation === 'calling').length} em uso)` : ''}` : '📊 Dashboard'}
+              {v === 'camera' ? '📹 Câmera' : v === 'lista' ? `📋 Motoristas (${rows.length + notArrived.length})` : v === 'mesas' && queue ? `🪑 Mesas${queue.entries.some(e => e.situation === 'at-dock' || e.situation === 'calling') ? ` (${queue.entries.filter(e => e.situation === 'at-dock' || e.situation === 'calling').length} em uso)` : ''}` : '📊 Dashboard'}
             </button>
           ))}
         </div>
       )}
 
-      {!queue ? (
+      {activeView === 'camera' ? (
+        <CameraView entries={queue?.entries ?? []} onRefresh={refreshFromSpx} />
+      ) : !queue ? (
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13, textAlign: 'center', padding: 40 }}>
           <p style={{ margin: 0, maxWidth: 420 }}>{loading ? 'Buscando a fila no SPX…' : <>Clique em <b>🔄 Atualizar do SPX</b> para buscar a fila deste turno e ver</>} quem já chegou e, de quem não chegou, quem está aguardando, em alerta (passou do prazo) ou atrasado (passou do carregamento).</p>
         </div>

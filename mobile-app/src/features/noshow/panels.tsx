@@ -6,6 +6,7 @@ import { parseRoutesTsv, type LocalRoute } from '@/lib/noshowRouteParser'
 import { parseThreePlMessage, normRegion, type ThreePlParseResult } from '@/lib/threePlParser'
 import { getGlobalConfig, saveGlobalConfig, type Shift } from '@/lib/globalConfig'
 import { routeStore } from '@/lib/routeStore'
+import { fetchRoutingSheet, getRoutingLink, getLastRoutingLink, saveRoutingLink, saveCtPackages } from '@/lib/planilhas'
 import type { WorkPreferenceData } from '@/lib/workPreferenceParser'
 import { inDriverRegion, parseCurl, saveSpxCreds, SPX_CREDS_KEY, novatoVehicleOk, type LocalDriver } from './logic'
 import type { BatchAssignRow, ThreePlMap } from './useNoShow'
@@ -17,11 +18,35 @@ export function RoutePaste({ defaultDate, defaultShift, onLoad, onCancel }: {
   const [text, setText] = useState('')
   const [date, setDate] = useState(defaultDate)
   const [shift, setShift] = useState<Shift>(defaultShift)
+  const [link, setLink] = useState(() => getRoutingLink(defaultDate, defaultShift) || getLastRoutingLink())
+  const [sheet, setSheet] = useState<{ loading: boolean; msg: string; ok?: boolean }>({ loading: false, msg: '' })
   const preview = useMemo(() => (text.trim() ? parseRoutesTsv(text) : []), [text])
+
+  // Atualiza as rotas lendo a planilha de romaneio (Roteirização) pelo link, via login Google.
+  const loadFromSheet = async () => {
+    if (!link.trim()) return
+    setSheet({ loading: true, msg: 'Lendo a planilha…' })
+    try {
+      const d = await fetchRoutingSheet(link.trim())
+      if (!d.routes.length) throw new Error('Nenhuma rota encontrada na guia "Plano de expedição".')
+      saveRoutingLink(date, shift, link.trim())
+      saveCtPackages(date, shift, d.packages)
+      // Mantém as atribuições já feitas no app para ATs que já existiam
+      const prev = new Map((routeStore.get(date, shift) ?? []).map(r => [r.atId, r]))
+      const merged = d.routes.map(r => {
+        const p = prev.get(r.atId)
+        return p && p.status === 'ATRIBUIDA' && p.assignedDriverId ? { ...r, status: p.status, assignedDriverId: p.assignedDriverId, assignedDriverName: p.assignedDriverName } : r
+      })
+      setSheet({ loading: false, ok: true, msg: `✓ ${d.routes.length} rotas e ${d.packages.length} pacotes` })
+      onLoad(merged, date, shift)
+    } catch (e) {
+      setSheet({ loading: false, ok: false, msg: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
   return (
     <View style={{ gap: 10 }}>
-      <T bold size={14}>Colar rotas do SPX</T>
-      <T size={12} color={C.muted}>Abra o planejamento de rotas no SPX, selecione a tabela inteira, copie e cole aqui.</T>
+      <T bold size={14}>Atualizar rotas</T>
       <Row>
         <View style={{ flex: 1, gap: 4 }}>
           <T size={10} bold color={C.muted}>DATA (AAAA-MM-DD)</T>
@@ -29,11 +54,19 @@ export function RoutePaste({ defaultDate, defaultShift, onLoad, onCancel }: {
         </View>
       </Row>
       <Segmented options={SHIFTS.map(s => ({ value: s, label: s }))} value={shift} onChange={setShift} colors={SHIFT_COLOR} />
-      <Input multiline mono value={text} onChangeText={setText} placeholder={'Rota\tAT / TO\tGaiola\t...'} style={{ minHeight: 160, fontSize: 11 }} />
+
+      <T size={11} bold color={C.muted}>LINK DA PLANILHA DE ROMANEIO (ROTEIRIZAÇÃO)</T>
+      <T size={11} color={C.muted}>Lê a guia “Plano de expedição” (rotas) e “Calculation Tasks” (pacotes) pelo seu login Google.</T>
+      <Input value={link} onChangeText={setLink} placeholder="https://docs.google.com/spreadsheets/d/..." style={{ fontSize: 11 }} />
+      <Btn loading={sheet.loading} disabled={!link.trim()} onPress={() => void loadFromSheet()}>{`📥 Atualizar pelo link — ${shift}`}</Btn>
+      {sheet.msg ? <T size={12} color={sheet.ok ? C.green : C.red}>{sheet.msg}</T> : null}
+
+      <T size={11} color={C.dim} style={{ textAlign: 'center' }}>— ou cole a tabela do SPX —</T>
+      <Input multiline mono value={text} onChangeText={setText} placeholder={'Rota\tAT / TO\tGaiola\t...'} style={{ minHeight: 140, fontSize: 11 }} />
       {preview.length > 0 && <T size={12} color={C.green}>✓ {preview.length} rotas reconhecidas — {preview.filter(r => r.status === 'DISPONIVEL').length} disponíveis</T>}
       {text.trim() !== '' && preview.length === 0 && <T size={12} color={C.red}>Nenhuma rota reconhecida. Confira se a coluna “AT / TO” veio junto.</T>}
       <Row>
-        <Btn disabled={preview.length === 0} onPress={() => onLoad(preview, date, shift)}>{`Carregar ${preview.length || ''} rotas — ${shift}`}</Btn>
+        <Btn disabled={preview.length === 0} onPress={() => onLoad(preview, date, shift)}>{`Carregar ${preview.length || ''} coladas — ${shift}`}</Btn>
         {onCancel && <Btn variant="ghost" onPress={onCancel}>Cancelar</Btn>}
       </Row>
     </View>

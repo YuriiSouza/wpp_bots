@@ -3,6 +3,7 @@ import { FlatList, View } from 'react-native'
 import { C, Card, Chip, Input, NeedsData, Row, Screen, Segmented, Stat, StatRow, T } from '@/components/ui'
 import { DayBars } from '@/components/DayBars'
 import { HBar } from '@/components/HBar'
+import { Donut, Legend } from '@/components/Charts'
 import { useAppData } from '@/lib/appData'
 import type { DriverResult } from '@/lib/types'
 
@@ -112,7 +113,10 @@ export default function DsScreen() {
           </Card>
           <Card>
             <T bold size={12}>Distribuição de DS_Real</T>
-            {r.dsBuckets.map(b => <HBar key={b.label} name={b.label} count={b.count} max={maxBucket} color={bucketColor(b.label)} />)}
+            <View style={{ alignItems: 'center', gap: 8 }}>
+              <Donut parts={r.dsBuckets.map(b => ({ key: b.label, value: b.count, color: bucketColor(b.label) }))} center={<T bold size={18}>{r.dsBuckets.reduce((a, b) => a + b.count, 0)}</T>} />
+              <Legend items={r.dsBuckets.map(b => ({ label: b.label, value: b.count, color: bucketColor(b.label) }))} />
+            </View>
           </Card>
           <Card>
             <T bold size={12}>Volume de rotas por dia</T>

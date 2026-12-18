@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { FlatList, View } from 'react-native'
 import { router } from 'expo-router'
 import { Btn, C, Card, Chip, Input, NeedsData, Row, Screen, Segmented, Sheet, Stat, StatRow, T, copy } from '@/components/ui'
-import { HBar, Legend, StackBar } from '@/components/HBar'
+import { HBar, Legend } from '@/components/HBar'
+import { Donut } from '@/components/Charts'
 import { useAppData } from '@/lib/appData'
 import type { StoredDriver } from '@/lib/localStore'
 import { licenseStatus } from '@/components/driver'
@@ -54,8 +55,12 @@ function Stats({ drivers }: { drivers: StoredDriver[] }) {
       </StatRow>
       <Card>
         <T size={10} bold color={C.dim}>STATUS</T>
-        <StackBar parts={byStatus.map(s => ({ key: s.name, value: s.count, color: STATUS_COLOR[s.name] ?? '#4a5568' }))} />
-        <Legend items={byStatus.map(s => ({ label: s.name, value: s.count, color: STATUS_COLOR[s.name] ?? '#4a5568' }))} />
+        <Row style={{ alignItems: 'center', gap: 14 }}>
+          <Donut size={110} thickness={16} parts={byStatus.map(s => ({ key: s.name, value: s.count, color: STATUS_COLOR[s.name] ?? '#4a5568' }))} center={<T bold size={18}>{byStatus.reduce((a, s) => a + s.count, 0)}</T>} />
+          <View style={{ flex: 1 }}>
+            <Legend items={byStatus.map(s => ({ label: s.name, value: s.count, color: STATUS_COLOR[s.name] ?? '#4a5568' }))} />
+          </View>
+        </Row>
       </Card>
       <Card>
         <T size={10} bold color={C.dim}>TIPO DE VEÍCULO</T>

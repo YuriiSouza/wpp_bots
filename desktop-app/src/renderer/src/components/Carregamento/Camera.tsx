@@ -8,7 +8,9 @@ import {
   attachCall, getCameraConfig, loadArrivals, localDay, pruneArrivals, saveArrivals, saveCameraConfig, stepBays,
   type Bay, type BayState, type CameraConfig, type DockArrival, type NormBox,
 } from '../../lib/dockCamera'
-import { detectVehicles, loadDetector } from '../../lib/vehicleDetector'
+import { detectObjects, loadDetector } from '../../lib/vehicleDetector'
+import { PERSON_LABEL } from '../../lib/yolox'
+import { syncCameraArrivals } from '../../lib/sheetsSync'
 
 /** Intervalo entre detecções (ms): ~2 por segundo basta para veículo manobrando e não pesa o computador. */
 const DETECT_INTERVAL_MS = 500
@@ -18,12 +20,15 @@ const QUEUE_REFRESH_MS = 45_000
 const REMATCH_WINDOW_MS = 30 * 60_000
 /** Mesas do hub que podem ter vaga na câmera: Mesa 1 a Mesa 14. */
 const DOCK_OPTIONS = Array.from({ length: 14 }, (_, i) => `Mesa ${i + 1}`)
+/** Envio/leitura da guia camera-mesas na planilha (ms): outros computadores acompanham com até 1 min de atraso. */
+const SHEETS_SYNC_MS = 60_000
 /** Largura da foto guardada (px). */
 const SNAPSHOT_WIDTH = 480
 
 const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—')
 const fmtDelay = (s?: number) => (s === undefined ? '—' : `${Math.floor(s / 60)}min ${String(s % 60).padStart(2, '0')}s`)
 
+const PERSON_COLOR = '#fb923c'
 const STATE_COLOR: Record<BayState['kind'], string> = { free: '#64748b', arriving: '#fbbf24', occupied: '#4ade80', leaving: '#fbbf24' }
 
 export default function CameraView({ entries, onRefresh }: { entries: QueueEntry[]; onRefresh: () => Promise<void> }) {
@@ -39,6 +44,7 @@ export default function CameraView({ entries, onRefresh }: { entries: QueueEntry
   const [today, setToday] = useState(() => localDay(Date.now()))
   const [arrivals, setArrivals] = useState<DockArrival[]>(() => loadArrivals(localDay(Date.now())))
   const [photo, setPhoto] = useState<DockArrival | null>(null)
+  const [sheetSync, setSheetSync] = useState<{ at: number | null; error: string | null }>({ at: null, error: null })
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
@@ -116,10 +122,11 @@ export default function CameraView({ entries, onRefresh }: { entries: QueueEntry
       const v = videoRef.current
       try {
         if (v && v.readyState >= 2) {
-          const found = await detectVehicles(v, cfgRef.current.minScore)
+          const found = await detectObjects(v, cfgRef.current.minScore, cfgRef.current.showPeople)
           if (!alive) return
           const now = Date.now()
-          const r = stepBays(statesRef.current, cfgRef.current.bays, found, now, cfgRef.current, () => crypto.randomUUID())
+          const vehicles = found.filter(b => b.label !== PERSON_LABEL) // pessoa não ocupa vaga
+          const r = stepBays(statesRef.current, cfgRef.current.bays, vehicles, now, cfgRef.current, () => crypto.randomUUID())
           statesRef.current = r.states
           for (const ev of r.events) {
             if (ev.type === 'arrived') {
@@ -147,6 +154,27 @@ export default function CameraView({ entries, onRefresh }: { entries: QueueEntry
 
   useEffect(() => () => { streamRef.current?.getTracks().forEach(t => t.stop()) }, [])
 
+  // Planilha a cada minuto: quem roda a câmera envia; os outros computadores leem para acompanhar
+  useEffect(() => {
+    let alive = true
+    const run = async () => {
+      try {
+        const day = localDay(Date.now())
+        const local = loadArrivals(day)
+        const merged = await syncCameraArrivals(local, running, cfgRef.current.retentionDays)
+        if (!alive) return
+        const todayList = merged.filter(a => localDay(a.arrivedAt) === day)
+        if (JSON.stringify(todayList) !== JSON.stringify(local)) { saveArrivals(day, todayList); setArrivals(todayList); setToday(day) }
+        setSheetSync({ at: Date.now(), error: null })
+      } catch (e) {
+        if (alive) setSheetSync(s => ({ ...s, error: e instanceof Error ? e.message : String(e) }))
+      }
+    }
+    void run()
+    const t = setInterval(() => void run(), SHEETS_SYNC_MS)
+    return () => { alive = false; clearInterval(t) }
+  }, [running])
+
   // Desenho: vagas + retângulos dos veículos + vaga sendo desenhada
   useEffect(() => {
     const c = overlayRef.current, v = videoRef.current
@@ -166,11 +194,12 @@ export default function CameraView({ entries, onRefresh }: { entries: QueueEntry
       g.fillText(dockKey(bay.dock), bay.x * W + 4, bay.y * H + 16)
     }
     for (const b of boxes) {
-      g.strokeStyle = '#38bdf8'
+      const col = b.label === PERSON_LABEL ? PERSON_COLOR : '#38bdf8'
+      g.strokeStyle = col
       g.strokeRect(b.x * W, b.y * H, b.w * W, b.h * H)
       const label = `${b.label} ${Math.round(b.score * 100)}%`
       const tw = g.measureText(label).width + 8
-      g.fillStyle = '#38bdf8'
+      g.fillStyle = col
       g.fillRect(b.x * W, b.y * H - 18, tw, 18)
       g.fillStyle = '#0f1117'
       g.fillText(label, b.x * W + 4, b.y * H - 5)
@@ -222,8 +251,12 @@ export default function CameraView({ entries, onRefresh }: { entries: QueueEntry
         <label style={{ fontSize: 12, color: '#8892a4' }}>Confiança mín. <input type="number" min={10} max={90} step={5} value={Math.round(cfg.minScore * 100)} onChange={e => setCfg({ ...cfg, minScore: Number(e.target.value) / 100 })} style={{ ...field, width: 52 }} />%</label>
         <label style={{ fontSize: 12, color: '#8892a4' }}>Parado por <input type="number" min={1} max={60} value={cfg.dwellSec} onChange={e => setCfg({ ...cfg, dwellSec: Number(e.target.value) })} style={{ ...field, width: 44 }} />s</label>
         <label style={{ fontSize: 12, color: '#8892a4' }}>Atraso a partir de <input type="number" min={1} max={120} value={cfg.lateMin} onChange={e => setCfg({ ...cfg, lateMin: Number(e.target.value) })} style={{ ...field, width: 44 }} />min</label>
+        <label style={{ fontSize: 12, color: '#8892a4', display: 'flex', alignItems: 'center', gap: 4 }}><input type="checkbox" checked={cfg.showPeople} onChange={e => setCfg({ ...cfg, showPeople: e.target.checked })} />Mostrar pessoas</label>
         <label style={{ fontSize: 12, color: '#8892a4' }}>Guardar <input type="number" min={1} max={365} value={cfg.retentionDays} onChange={e => setCfg({ ...cfg, retentionDays: Number(e.target.value) })} style={{ ...field, width: 52 }} />dias</label>
       </div>
+      <p style={{ margin: 0, fontSize: 11, color: sheetSync.error ? '#f87171' : '#64748b' }}>
+        {sheetSync.error ? `Planilha: ${sheetSync.error}` : sheetSync.at ? `Planilha (guia camera-mesas) ${running ? 'enviada' : 'lida'} às ${fmtTime(sheetSync.at)} · a cada 1 min${running ? '' : ' — câmera parada: mostrando o que outros computadores enviaram'}` : 'Planilha: conectando…'}
+      </p>
       {status && <p style={{ margin: 0, fontSize: 12, color: status.startsWith('Erro') || status.startsWith('Não') ? '#f87171' : '#fbbf24' }}>{status}</p>}
       {editing && <p style={{ margin: 0, fontSize: 12, color: '#a78bfa' }}>Arraste sobre o vídeo para desenhar cada vaga amarela. Depois escolha a mesa (1 a 14) de cada vaga na lista ao lado.</p>}
 

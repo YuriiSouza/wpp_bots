@@ -15,10 +15,11 @@ export interface CameraConfig {
   leaveSec: number       // segundos sem veículo para considerar a vaga livre de novo
   lateMin: number        // demora (min) a partir da qual a chegada fica vermelha
   retentionDays: number  // por quantos dias guardar o histórico e as fotos
+  showPeople: boolean    // desenhar pessoas andando (não contam para ocupar vaga)
 }
 
 export const DEFAULT_CAMERA_CONFIG: CameraConfig = {
-  deviceId: '', bays: [], minScore: 0.3, dwellSec: 5, leaveSec: 10, lateMin: 5, retentionDays: 30,
+  deviceId: '', bays: [], minScore: 0.3, dwellSec: 5, leaveSec: 10, lateMin: 5, retentionDays: 30, showPeople: true,
 }
 
 // Fica só neste computador: 'local:' fora de 'local:ct:' não vai para a planilha de sync.
@@ -143,4 +144,48 @@ export function pruneArrivals(retentionDays: number, now = Date.now()) {
     const m = f.match(/(\d{4}-\d{2}-\d{2})$/)
     if (m && m[1] < limit) diskStore.remove(arrivalsKey(m[1]))
   }
+}
+
+// ─── Planilha (guia camera-mesas): uma linha por chegada, legível por quem abre o Sheets ───
+// A foto NÃO vai (pessoas na imagem + tamanho): fica só no computador da câmera.
+
+export const CAMERA_TAB = 'camera-mesas'
+export const CAMERA_HEADER = ['id', 'dia', 'mesa', 'motorista', 'id_motorista', 'at', 'chamado', 'chegou', 'saiu', 'demora_min', 'demora_seg', 'chamado_ms', 'chegou_ms', 'saiu_ms']
+
+const hms = (ms?: number) => (ms ? new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '')
+
+/** Chegadas → linhas da guia (com cabeçalho). */
+export function arrivalsToRows(list: DockArrival[]): (string | number)[][] {
+  return [CAMERA_HEADER, ...[...list].sort((a, b) => a.arrivedAt - b.arrivedAt).map(a => [
+    a.id, localDay(a.arrivedAt), dockKey(a.dock), a.driverName ?? '', a.driverId ?? '', a.atId ?? '',
+    hms(a.calledAt), hms(a.arrivedAt), hms(a.leftAt),
+    a.delaySec === undefined ? '' : Math.round(a.delaySec / 6) / 10, a.delaySec ?? '',
+    a.calledAt ?? '', a.arrivedAt, a.leftAt ?? '',
+  ])]
+}
+
+/** Linhas da guia → chegadas (as colunas *_ms são a fonte; as de texto são só para leitura). */
+export function rowsToArrivals(rows: unknown[][]): DockArrival[] {
+  const num = (v: unknown) => (v === '' || v == null || isNaN(Number(v)) ? undefined : Number(v))
+  const str = (v: unknown) => (v == null || v === '' ? undefined : String(v))
+  const out: DockArrival[] = []
+  for (const r of rows.slice(1)) {
+    const arrivedAt = num(r[12])
+    if (!str(r[0]) || arrivedAt === undefined) continue
+    out.push({
+      id: String(r[0]), dock: String(r[2] ?? ''), driverName: str(r[3]), driverId: str(r[4]), atId: str(r[5]),
+      delaySec: num(r[10]), calledAt: num(r[11]), arrivedAt, leftAt: num(r[13]),
+    })
+  }
+  return out
+}
+
+/** Junta as chegadas deste computador com as da planilha (por id). A local vence e mantém a foto; da remota vem o que faltar. */
+export function mergeArrivals(local: DockArrival[], remote: DockArrival[]): DockArrival[] {
+  const byId = new Map(remote.map(a => [a.id, a]))
+  for (const a of local) {
+    const r = byId.get(a.id)
+    byId.set(a.id, r ? { ...r, ...Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)) } as DockArrival : a)
+  }
+  return [...byId.values()].sort((a, b) => b.arrivedAt - a.arrivedAt)
 }

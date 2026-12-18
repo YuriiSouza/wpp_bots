@@ -1,6 +1,8 @@
 import { LOCAL_ONLY_KEYS } from './syncKeys'
 import { diskStore } from './diskStore'
 import { mergeStored } from './syncMerge'
+import { CAMERA_TAB, arrivalsToRows, mergeArrivals, rowsToArrivals, type DockArrival } from './dockCamera'
+import { ALL_DATA_TABS, a1, buildRows, groupByTab, parseRows, planBatches, tabForKey } from './sheetsLayout'
 const CONFIG_KEY = 'spx:sheets-config'
 // spx_ds_result: resultado do DS · local:ds-routes: histórico rota a rota (tela Novatos, também no celular)
 const EXTRA_KEYS = ['spx_ds_result', 'local:ds-routes']
@@ -64,32 +66,7 @@ async function sheetsRequest(opts: {
   })
 }
 
-// ─── Push all spx:* localStorage to Sheets ───────────────────────────────────
-
-export const CHUNK = 45000 // limite do Sheets é 50k caracteres por célula
-const BATCH_CHARS = 2_000_000 // tamanho de cada envio
-
-export function buildRows(entries: [string, string][], now: string): string[][] {
-  const rows: string[][] = [['key', 'part', 'value', 'exportedAt']]
-  for (const [key, value] of entries) {
-    for (let i = 0, part = 0; i < Math.max(value.length, 1); i += CHUNK, part++) {
-      rows.push([key, String(part), value.slice(i, i + CHUNK), now])
-    }
-  }
-  return rows
-}
-
-export function parseRows(rows: string[][]): Map<string, string> {
-  const parts = new Map<string, string[]>()
-  for (let i = 1; i < rows.length; i++) {
-    const [key, part, value] = rows[i]
-    if (!key) continue
-    const arr = parts.get(key) ?? []
-    arr[Number(part) || 0] = value ?? ''
-    parts.set(key, arr)
-  }
-  return new Map([...parts].map(([k, arr]) => [k, arr.join('')]))
-}
+// ─── Leitura / gravação por guia (formato em sheetsLayout.ts) ────────────────
 
 function syncedEntries(): Map<string, string> {
   const m = new Map<string, string>()
@@ -104,9 +81,64 @@ function syncedEntries(): Map<string, string> {
 const isDisk = (key: string) => DISK_SYNCED.includes(key) || key.startsWith(CT_PREFIX)
 const isSynced = (key: string) => !LOCAL_ONLY.has(key) && (key.startsWith(SPX_PREFIX) || EXTRA_KEYS.includes(key) || key.startsWith(CT_PREFIX))
 
-async function readRemote(spreadsheetId: string): Promise<Map<string, string>> {
-  const result = (await sheetsRequest({ spreadsheetId, method: 'GET', path: '/values/app-data' })) as { values?: string[][] }
-  return parseRows(result?.values ?? [])
+interface TabGrid { sheetId: number; rows: number; cols: number }
+
+/** Guias que existem na planilha, com o tamanho da grade de cada uma. */
+async function tabGrids(spreadsheetId: string): Promise<Map<string, TabGrid>> {
+  const meta = (await sheetsRequest({ spreadsheetId, method: 'GET', path: '?fields=sheets.properties(title,sheetId,gridProperties(rowCount,columnCount))' })) as
+    { sheets?: { properties: { title: string; sheetId: number; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }
+  return new Map((meta.sheets ?? []).map(s => [s.properties.title, { sheetId: s.properties.sheetId, rows: s.properties.gridProperties?.rowCount ?? 0, cols: s.properties.gridProperties?.columnCount ?? 0 }]))
+}
+const existingTabs = async (spreadsheetId: string) => new Set((await tabGrids(spreadsheetId)).keys())
+
+/**
+ * Garante que a guia existe e tem pelo menos `rows` linhas × `cols` colunas.
+ * O Google não aumenta a guia ao gravar com values.update: passar da última linha dá
+ * "exceeds grid limits" (a app-data tinha 2 491 linhas e os dados passaram disso).
+ */
+async function ensureGrid(spreadsheetId: string, tab: string, rows: number, cols: number) {
+  const g = (await tabGrids(spreadsheetId)).get(tab)
+  if (!g) {
+    await sheetsRequest({ spreadsheetId, method: 'POST', path: ':batchUpdate', body: { requests: [{ addSheet: { properties: { title: tab, gridProperties: { rowCount: rows, columnCount: cols } } } }] } })
+    return
+  }
+  if (g.rows >= rows && g.cols >= cols) return
+  await sheetsRequest({ spreadsheetId, method: 'POST', path: ':batchUpdate', body: { requests: [{ updateSheetProperties: {
+    properties: { sheetId: g.sheetId, gridProperties: { rowCount: Math.max(g.rows, rows), columnCount: Math.max(g.cols, cols) } },
+    fields: 'gridProperties.rowCount,gridProperties.columnCount',
+  } }] } })
+}
+
+/** Lê as guias pedidas que existirem (uma chamada só). Guia ausente volta vazia. */
+async function readTabs(spreadsheetId: string, tabs: string[]): Promise<Map<string, unknown[][]>> {
+  const have = await existingTabs(spreadsheetId)
+  const present = tabs.filter(t => have.has(t))
+  const out = new Map<string, unknown[][]>(tabs.map(t => [t, []]))
+  if (!present.length) return out
+  const q = present.map(t => `ranges=${encodeURIComponent(a1(t))}`).join('&')
+  const res = (await sheetsRequest({ spreadsheetId, method: 'GET', path: `/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE` })) as { valueRanges?: { values?: unknown[][] }[] }
+  present.forEach((t, i) => out.set(t, res.valueRanges?.[i]?.values ?? []))
+  return out
+}
+
+/** Todas as chaves da planilha (todas as guias de dados, inclusive as antigas na guia geral). */
+async function readRemote(spreadsheetId: string): Promise<{ values: Map<string, string>; raw: Map<string, unknown[][]> }> {
+  const raw = await readTabs(spreadsheetId, ALL_DATA_TABS)
+  const values = new Map<string, string>()
+  // A guia própria da chave vence; cópia antiga dela na guia geral só vale se não houver outra
+  for (const [tab, rows] of raw) for (const [k, v] of parseRows(rows)) if (tabForKey(k) === tab || !values.has(k)) values.set(k, v)
+  return { values, raw }
+}
+
+/** Grava uma guia por cima (em partes) e só no fim apaga as linhas que sobraram — a guia nunca fica vazia se falhar no meio. */
+async function writeTab(spreadsheetId: string, tab: string, rows: string[][]) {
+  const width = Math.max(1, ...rows.map(r => r.length))
+  await ensureGrid(spreadsheetId, tab, rows.length + 1, width) // +1: a linha que o :clear do fim usa
+  const lastCol = String.fromCharCode(64 + width)
+  for (const [start, end] of planBatches(rows)) {
+    await sheetsRequest({ spreadsheetId, method: 'PUT', path: `/values/${encodeURIComponent(a1(tab, `A${start + 1}:${lastCol}${end}`))}?valueInputOption=RAW`, body: { values: rows.slice(start, end) } })
+  }
+  await sheetsRequest({ spreadsheetId, method: 'POST', path: `/values/${encodeURIComponent(a1(tab, `A${rows.length + 1}:${lastCol}`))}:clear` })
 }
 
 /** Junta o que está no app com o que está na planilha (nada é apagado) e grava o resultado no app. */
@@ -126,39 +158,37 @@ function mergeIntoLocal(remote: Map<string, string>): Map<string, string> {
   return merged
 }
 
-export interface SyncReport { written: number; added: number; missing: string[] }
+export interface SyncReport { written: number; added: number; missing: string[]; tabsWritten: string[]; failed: { tab: string; error: string }[] }
 
-/** Envia: lê a planilha, soma com o app e regrava a soma. Depois confere se tudo chegou. */
+/** Envia: lê a planilha, soma com o app e regrava só as guias que mudaram. Uma guia com erro não impede as outras. Depois confere. */
 export async function pushToSheets(): Promise<SyncReport> {
   const cfg = getSheetsConfig()
   const remote = await readRemote(cfg.spreadsheetId)
   const before = syncedEntries().size
-  const merged = mergeIntoLocal(remote)
-  const rows = buildRows([...merged], new Date().toISOString())
-  // Grava em partes (o Google recusa envios grandes demais), sobrescrevendo por cima — sem limpar antes,
-  // para a planilha nunca ficar vazia se algo falhar no meio. Só no fim apaga as linhas que sobraram.
-  let start = 0
-  while (start < rows.length) {
-    let end = start, size = 0
-    while (end < rows.length && (end === start || size + rows[end][2].length < BATCH_CHARS)) { size += rows[end][2].length + 64; end++ }
-    await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'PUT', path: `/values/${encodeURIComponent(`app-data!A${start + 1}:D${end}`)}?valueInputOption=RAW`, body: { values: rows.slice(start, end) } })
-    start = end
+  const merged = mergeIntoLocal(remote.values)
+  const now = new Date().toISOString()
+  const tabsWritten: string[] = []
+  const failed: { tab: string; error: string }[] = []
+  for (const [tab, entries] of groupByTab(merged)) {
+    // Sem mudança na guia (mesmas chaves e valores): não regrava
+    const current = parseRows(remote.raw.get(tab) ?? [])
+    const same = current.size === entries.length && entries.every(([k, v]) => current.get(k) === v)
+    if (same) continue
+    try { await writeTab(cfg.spreadsheetId, tab, buildRows(entries, now)); tabsWritten.push(tab) }
+    catch (e) { failed.push({ tab, error: e instanceof Error ? e.message : String(e) }) }
   }
-  await sheetsRequest({ spreadsheetId: cfg.spreadsheetId, method: 'POST', path: `/values/${encodeURIComponent(`app-data!A${rows.length + 1}:D`)}:clear` })
-  // Conferência: relê a planilha e compara chave a chave
+  // Conferência: relê e compara chave a chave
   const check = await readRemote(cfg.spreadsheetId)
-  const missing = [...merged].filter(([k, v]) => check.get(k) !== v).map(([k]) => k)
-  return { written: merged.size, added: Math.max(0, merged.size - before), missing }
+  const missing = [...merged].filter(([k, v]) => check.values.get(k) !== v).map(([k]) => k)
+  return { written: merged.size, added: Math.max(0, merged.size - before), missing, tabsWritten, failed }
 }
-
-// ─── Pull from Sheets into localStorage ──────────────────────────────────────
 
 /** Baixa: soma o que está na planilha com o que está no app (o app não perde nada). */
 export async function pullFromSheets(): Promise<{ restored: number }> {
   const cfg = getSheetsConfig()
   const remote = await readRemote(cfg.spreadsheetId)
-  mergeIntoLocal(remote)
-  return { restored: remote.size }
+  mergeIntoLocal(remote.values)
+  return { restored: remote.values.size }
 }
 
 // ─── Test connection ──────────────────────────────────────────────────────────
@@ -178,4 +208,25 @@ export async function testSheetsConnection(cfg: SheetsConfig): Promise<{ ok: boo
     if (msg.includes('NOT_SIGNED_IN')) return { ok: false, error: 'Entre com sua conta Google primeiro.' }
     return { ok: false, error: msg }
   }
+}
+
+// ─── Câmera das mesas: guia própria, atualizada a cada minuto ────────────────
+
+/**
+ * Lê a guia da câmera e junta com as chegadas deste computador. Se `push`, regrava a guia (só as de
+ * `retentionDays` dias) — quem roda a câmera envia; os outros computadores só leem para acompanhar.
+ */
+export async function syncCameraArrivals(local: DockArrival[], push: boolean, retentionDays: number): Promise<DockArrival[]> {
+  const cfg = getSheetsConfig()
+  const raw = (await readTabs(cfg.spreadsheetId, [CAMERA_TAB])).get(CAMERA_TAB) ?? []
+  const remote = rowsToArrivals(raw)
+  const merged = mergeArrivals(local, remote)
+  if (push) {
+    const limit = Date.now() - retentionDays * 86_400_000
+    const keep = merged.filter(a => a.arrivedAt >= limit)
+    const rows = arrivalsToRows(keep).map(r => r.map(String))
+    const before = raw.map(r => r.map(c => (c == null ? '' : String(c))))
+    if (JSON.stringify(rows) !== JSON.stringify(before.slice(0, rows.length)) || before.length !== rows.length) await writeTab(cfg.spreadsheetId, CAMERA_TAB, rows)
+  }
+  return merged
 }

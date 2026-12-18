@@ -78,3 +78,27 @@ describe('yolox', () => {
     expect(nms([b, a], 0.45)).toEqual([a])
   })
 })
+
+import { arrivalsToRows, rowsToArrivals, mergeArrivals } from '../renderer/src/lib/dockCamera'
+
+describe('planilha da câmera', () => {
+  const a = { id: 'x', dock: 'Mesa 6', arrivedAt: 1_700_000_000_000, calledAt: 1_699_999_700_000, delaySec: 300, driverId: '9', driverName: 'Fulano', atId: 'AT1', snapshot: 'data:...' }
+  it('ida e volta pelas linhas (sem foto)', () => {
+    const back = rowsToArrivals(arrivalsToRows([a]))
+    expect(back).toEqual([{ id: 'x', dock: 'Mesa 6', arrivedAt: a.arrivedAt, calledAt: a.calledAt, delaySec: 300, driverId: '9', driverName: 'Fulano', atId: 'AT1', leftAt: undefined }])
+  })
+  it('mescla: local vence e mantém a foto; remoto completa', () => {
+    const remote = { id: 'x', dock: 'Mesa 6', arrivedAt: a.arrivedAt, leftAt: a.arrivedAt + 60_000 }
+    const m = mergeArrivals([{ id: 'x', dock: 'Mesa 6', arrivedAt: a.arrivedAt, snapshot: 's' }], [remote, { id: 'y', dock: 'Mesa 1', arrivedAt: 1 }])
+    expect(m).toHaveLength(2)
+    expect(m.find(z => z.id === 'x')).toMatchObject({ snapshot: 's', leftAt: a.arrivedAt + 60_000 })
+  })
+})
+
+describe('nms pessoa × veículo', () => {
+  it('pessoa sobre o carro não apaga o carro', () => {
+    const car = { x: 0, y: 0, w: 10, h: 10, score: 0.6, cls: 2 }
+    const person = { x: 1, y: 1, w: 9, h: 9, score: 0.9, cls: 0 }
+    expect(nms([car, person], 0.45)).toHaveLength(2)
+  })
+})

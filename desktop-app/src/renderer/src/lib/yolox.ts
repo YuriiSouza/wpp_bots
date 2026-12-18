@@ -11,6 +11,9 @@ export const YOLOX_PAD_VALUE = 114
 
 /** Classes COCO que contam como veículo no pátio. */
 export const VEHICLE_CLASSES: Record<number, string> = { 2: 'carro', 3: 'moto', 5: 'ônibus', 7: 'caminhão' }
+/** Pessoa (classe 0 do COCO): só aparece no vídeo, não ocupa vaga. */
+export const PERSON_CLASS: Record<number, string> = { 0: 'pessoa' }
+export const PERSON_LABEL = 'pessoa'
 
 export interface Detection {
   x: number; y: number; w: number; h: number // pixels da entrada 416×416 (canto superior esquerdo)
@@ -49,10 +52,11 @@ export function iou(a: Detection, b: Detection): number {
   return uni > 0 ? inter / uni : 0
 }
 
-/** Supressão de não-máximos: de caixas que se sobrepõem mais que `limit`, fica a de maior pontuação (sem olhar a classe — van e caminhão no mesmo lugar são o mesmo veículo). */
+/** Supressão de não-máximos: de caixas que se sobrepõem mais que `limit`, fica a de maior pontuação. Entre veículos não olha a classe (van e caminhão no mesmo lugar são o mesmo veículo); pessoa e veículo nunca se anulam (motorista descendo do carro). */
 export function nms(dets: Detection[], limit: number): Detection[] {
   const sorted = [...dets].sort((a, b) => b.score - a.score)
   const keep: Detection[] = []
-  for (const d of sorted) if (keep.every(k => iou(k, d) <= limit)) keep.push(d)
+  const group = (d: Detection) => (d.cls === 0 ? 'pessoa' : 'veiculo')
+  for (const d of sorted) if (keep.every(k => group(k) !== group(d) || iou(k, d) <= limit)) keep.push(d)
   return keep
 }

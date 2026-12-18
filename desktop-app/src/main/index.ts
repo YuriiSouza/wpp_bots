@@ -151,53 +151,54 @@ ipcMain.handle('find-latest-file', async (_event, { folder, pattern }: { folder:
 
 // ─── Google Sheets API (token OAuth do usuário) ───────────────────────────────
 
-function httpsGet(url: string, token: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const parsed = new URL(url)
-    const req = https.request({
-      hostname: parsed.hostname,
-      path: parsed.pathname + parsed.search,
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    }, res => {
-      const chunks: Buffer[] = []
-      res.on('data', c => chunks.push(c))
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    })
-    req.on('error', reject)
-    req.end()
-  })
-}
+/** Tempo máximo de uma chamada ao Google Sheets (ms). Envios de ~1 MB levam poucos segundos; sem limite, uma conexão travada prendia o sync. */
+const SHEETS_TIMEOUT_MS = 90_000
 
-function httpsPutPost(method: 'PUT' | 'POST', url: string, body: string, token: string): Promise<string> {
+function googleRequest(method: 'GET' | 'PUT' | 'POST', url: string, token: string, body?: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(url)
-    const bodyBuf = Buffer.from(body, 'utf8')
+    const buf = body !== undefined ? Buffer.from(body, 'utf8') : null
     const req = https.request({
       hostname: parsed.hostname,
       path: parsed.pathname + parsed.search,
       method,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': bodyBuf.byteLength },
+      headers: { Authorization: `Bearer ${token}`, ...(buf ? { 'Content-Type': 'application/json', 'Content-Length': buf.byteLength } : {}) },
     }, res => {
       const chunks: Buffer[] = []
       res.on('data', c => chunks.push(c))
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
     })
+    req.setTimeout(SHEETS_TIMEOUT_MS, () => req.destroy(new Error(`o Google não respondeu em ${SHEETS_TIMEOUT_MS / 1000} s`)))
     req.on('error', reject)
-    req.write(bodyBuf)
+    if (buf) req.write(buf)
     req.end()
   })
 }
 
+/** Converte a resposta do Google em objeto; erro (JSON ou página HTML, ex. 413 envio grande demais) vira exceção com o motivo. */
+function parseGoogle(res: { status: number; body: string }): unknown {
+  let parsed: unknown
+  try { parsed = JSON.parse(res.body) } catch {
+    const hint = res.status === 413 ? 'envio grande demais' : res.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+    throw new Error(`Google Sheets (HTTP ${res.status}): ${hint}`)
+  }
+  const err = (parsed as { error?: { message?: string; code?: number } })?.error
+  if (err) throw new Error(`Google Sheets${err.code ? ` (${err.code})` : ''}: ${err.message ?? 'erro'}`)
+  return parsed
+}
+
+// Guias já confirmadas por planilha: evita reler a lista de guias a cada envio.
+const knownTabs = new Map<string, Set<string>>()
+
 async function ensureSheetTab(spreadsheetId: string, tabName: string, token: string): Promise<void> {
-  // Get existing sheets
-  const metaUrl = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties.title`
-  const meta = JSON.parse(await httpsGet(metaUrl, token)) as { sheets?: { properties: { title: string } }[] }
-  const exists = meta.sheets?.some(s => s.properties.title === tabName)
-  if (exists) return
-  // Add new sheet
-  await httpsPutPost('POST', `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
-    JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] }), token)
+  if (knownTabs.get(spreadsheetId)?.has(tabName)) return
+  const meta = parseGoogle(await googleRequest('GET', `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties.title`, token)) as { sheets?: { properties: { title: string } }[] }
+  const set = new Set((meta.sheets ?? []).map(s => s.properties.title))
+  knownTabs.set(spreadsheetId, set)
+  if (set.has(tabName)) return
+  parseGoogle(await googleRequest('POST', `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+    token, JSON.stringify({ requests: [{ addSheet: { properties: { title: tabName } } }] })))
+  set.add(tabName)
 }
 
 ipcMain.handle('sheets-request', async (_event, { url, method, body, readOnly }: {
@@ -208,26 +209,15 @@ ipcMain.handle('sheets-request', async (_event, { url, method, body, readOnly }:
 }) => {
   const token = await getValidAccessToken()
 
-  // Auto-create app-data tab when writing/reading values
+  // Gravação numa guia que ainda não existe: cria antes. Leitura nunca cria (planilhas de terceiros, guias opcionais).
   const tabMatch = url.match(/\/spreadsheets\/([^/]+)\/values\/([^?:/]+)/)
-  if (tabMatch && !readOnly) {
+  if (tabMatch && !readOnly && method !== 'GET') {
     const [, sid, tabRaw] = tabMatch
-    const tabName = decodeURIComponent(tabRaw).replace(/[!:].*$/, '') // strip !A1:D9 / :clear
-    try { await ensureSheetTab(sid, tabName, token) } catch {}
+    const tabName = decodeURIComponent(tabRaw).replace(/[!:].*$/, '').replace(/^'(.*)'$/, '$1').replace(/''/g, "'") // tira !A1:D9, :clear e as aspas
+    await ensureSheetTab(sid, tabName, token)
   }
 
-  let raw: string
-  if (method === 'GET') {
-    raw = await httpsGet(url, token)
-  } else {
-    raw = await httpsPutPost(method, url, body ? JSON.stringify(body) : '', token)
-  }
-  let parsed: unknown
-  try { parsed = JSON.parse(raw) } catch { throw new Error(`Resposta inválida do Google Sheets: ${raw.slice(0, 200)}`) }
-  // Erro do Google (ex.: envio grande demais, sem permissão) não pode passar como sucesso
-  const err = (parsed as { error?: { message?: string; code?: number } })?.error
-  if (err) throw new Error(`Google Sheets${err.code ? ` (${err.code})` : ''}: ${err.message ?? 'erro'}`)
-  return parsed
+  return parseGoogle(await googleRequest(method, url, token, method === 'GET' ? undefined : (body ? JSON.stringify(body) : '')))
 })
 
 // ─── Autenticação Google (OAuth por usuário) ──────────────────────────────────

@@ -1,7 +1,7 @@
 // Detector de veículos (YOLOX-nano, ONNX) rodando no próprio computador via onnxruntime-web (WASM, 1 thread).
 // Sem internet e sem custo por uso. Modelo em desktop-app/resources/models, lido pelo processo main.
 import * as ort from 'onnxruntime-web/wasm'
-import { decodeYolox, VEHICLE_CLASSES, YOLOX_INPUT, YOLOX_PAD_VALUE } from './yolox'
+import { decodeYolox, PERSON_CLASS, VEHICLE_CLASSES, YOLOX_INPUT, YOLOX_PAD_VALUE } from './yolox'
 import type { NormBox } from './dockCamera'
 
 let session: Promise<ort.InferenceSession> | null = null
@@ -24,8 +24,9 @@ const canvas = document.createElement('canvas')
 canvas.width = canvas.height = YOLOX_INPUT
 const ctx = canvas.getContext('2d', { willReadFrequently: true })!
 
-/** Detecta os veículos do quadro atual do vídeo. Caixas em frações da imagem (0–1). */
-export async function detectVehicles(video: HTMLVideoElement, minScore: number): Promise<NormBox[]> {
+/** Detecta veículos (e pessoas, se `withPeople`) no quadro atual do vídeo. Caixas em frações da imagem (0–1). */
+export async function detectObjects(video: HTMLVideoElement, minScore: number, withPeople: boolean): Promise<NormBox[]> {
+  const classes = withPeople ? { ...VEHICLE_CLASSES, ...PERSON_CLASS } : VEHICLE_CLASSES
   const vw = video.videoWidth, vh = video.videoHeight
   if (!vw || !vh) return []
   const s = await loadDetector()
@@ -41,6 +42,6 @@ export async function detectVehicles(video: HTMLVideoElement, minScore: number):
     input[i] = px[i * 4 + 2]; input[n + i] = px[i * 4 + 1]; input[2 * n + i] = px[i * 4]
   }
   const out = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, YOLOX_INPUT, YOLOX_INPUT]) })
-  const dets = decodeYolox(out[s.outputNames[0]].data as Float32Array, VEHICLE_CLASSES, minScore)
-  return dets.map(d => ({ x: d.x / r / vw, y: d.y / r / vh, w: d.w / r / vw, h: d.h / r / vh, label: VEHICLE_CLASSES[d.cls], score: d.score }))
+  const dets = decodeYolox(out[s.outputNames[0]].data as Float32Array, classes, minScore)
+  return dets.map(d => ({ x: d.x / r / vw, y: d.y / r / vh, w: d.w / r / vw, h: d.h / r / vh, label: classes[d.cls], score: d.score }))
 }

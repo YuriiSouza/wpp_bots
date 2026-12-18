@@ -1,11 +1,10 @@
 import { LOCAL_ONLY_KEYS } from './syncKeys'
 import { storage } from './storage'
 import { getValidAccessToken } from './googleAuth'
+import { ALL_DATA_TABS, a1, buildRows, parseRows, planBatches, tabForKey } from './sheetsLayout'
 
 const CONFIG_KEY = 'spx:sheets-config'
 const LAST_SYNC_KEY = 'mobile:last-sync'
-const TAB = 'app-data'
-const CHUNK = 45000
 export const DEFAULT_SPREADSHEET_ID = '1LPsSbE5Jmgxrbe6ZKjq0ObBdDTOq7t5a3zLyqRBo0Y8'
 
 export interface SheetsConfig {
@@ -43,50 +42,82 @@ function spreadsheetId(urlOrId: string) {
   return m ? m[1] : urlOrId.trim()
 }
 
+/** Tempo máximo de uma chamada ao Google (ms). */
+const TIMEOUT_MS = 90_000
+
 async function api(cfg: SheetsConfig, method: string, path: string, body?: unknown) {
   const token = await getValidAccessToken()
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId(cfg.spreadsheetId)}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  try {
+    const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId(cfg.spreadsheetId)}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: ctrl.signal,
+    })
+    const text = await res.text()
+    let data: Record<string, unknown> & { error?: { message?: string } }
+    try { data = JSON.parse(text) } catch { throw new Error(`Google Sheets (HTTP ${res.status}): ${res.status === 413 ? 'envio grande demais' : text.slice(0, 120)}`) }
+    if (data.error) throw new Error(data.error.message ?? `Erro ${res.status} no Sheets`)
+    return data
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new Error(`o Google não respondeu em ${TIMEOUT_MS / 1000} s`)
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+interface TabGrid { sheetId: number; rows: number; cols: number }
+
+async function tabGrids(cfg: SheetsConfig): Promise<Map<string, TabGrid>> {
+  const meta = await api(cfg, 'GET', '?fields=sheets.properties(title,sheetId,gridProperties(rowCount,columnCount))') as
+    { sheets?: { properties: { title: string; sheetId: number; gridProperties?: { rowCount?: number; columnCount?: number } } }[] }
+  return new Map((meta.sheets ?? []).map(s => [s.properties.title, { sheetId: s.properties.sheetId, rows: s.properties.gridProperties?.rowCount ?? 0, cols: s.properties.gridProperties?.columnCount ?? 0 }]))
+}
+async function existingTabs(cfg: SheetsConfig): Promise<Set<string>> {
+  return new Set((await tabGrids(cfg)).keys())
+}
+
+/** Garante a guia com pelo menos rows × cols (o Google não aumenta a guia ao gravar: "exceeds grid limits"). */
+async function ensureGrid(cfg: SheetsConfig, tab: string, rows: number, cols: number) {
+  const g = (await tabGrids(cfg)).get(tab)
+  if (!g) {
+    await api(cfg, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: tab, gridProperties: { rowCount: rows, columnCount: cols } } } }] })
+    return
+  }
+  if (g.rows >= rows && g.cols >= cols) return
+  await api(cfg, 'POST', ':batchUpdate', { requests: [{ updateSheetProperties: {
+    properties: { sheetId: g.sheetId, gridProperties: { rowCount: Math.max(g.rows, rows), columnCount: Math.max(g.cols, cols) } },
+    fields: 'gridProperties.rowCount,gridProperties.columnCount',
+  } }] })
+}
+
+/** Lê todas as guias de dados que existirem, numa chamada. */
+async function readRemote(cfg: SheetsConfig, have: Set<string>): Promise<{ values: Map<string, string>; byTab: Map<string, Map<string, string>> }> {
+  const present = ALL_DATA_TABS.filter(t => have.has(t))
+  const byTab = new Map<string, Map<string, string>>()
+  const values = new Map<string, string>()
+  if (!present.length) return { values, byTab }
+  const q = present.map(t => `ranges=${encodeURIComponent(a1(t))}`).join('&')
+  const res = await api(cfg, 'GET', `/values:batchGet?${q}&valueRenderOption=UNFORMATTED_VALUE`) as { valueRanges?: { values?: unknown[][] }[] }
+  present.forEach((t, i) => {
+    const m = parseRows(res.valueRanges?.[i]?.values ?? [])
+    byTab.set(t, m)
+    for (const [k, v] of m) if (tabForKey(k) === t || !values.has(k)) values.set(k, v) // guia própria vence a cópia antiga da geral
   })
-  const data = await res.json() as Record<string, unknown> & { error?: { message?: string } }
-  if (data.error) throw new Error(data.error.message ?? `Erro ${res.status} no Sheets`)
-  return data
+  return { values, byTab }
 }
 
-async function ensureTab(cfg: SheetsConfig) {
-  const meta = await api(cfg, 'GET', '?fields=sheets.properties.title') as { sheets?: { properties: { title: string } }[] }
-  if (meta.sheets?.some(s => s.properties.title === TAB)) return
-  await api(cfg, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: TAB } } }] })
-}
-
-function parseRows(rows: string[][]): Map<string, string> {
-  const parts = new Map<string, string[]>()
-  for (let i = 1; i < rows.length; i++) {
-    const [key, part, value] = rows[i]
-    if (!key) continue
-    const arr = parts.get(key) ?? []
-    arr[Number(part) || 0] = value ?? ''
-    parts.set(key, arr)
+/** Grava a guia por cima, em partes, e só no fim apaga as linhas que sobraram (nunca limpa antes). */
+async function writeTab(cfg: SheetsConfig, have: Set<string>, tab: string, rows: string[][]) {
+  await ensureGrid(cfg, tab, rows.length + 1, 4) // +1: a linha que o :clear do fim usa
+  have.add(tab)
+  for (const [start, end] of planBatches(rows)) {
+    await api(cfg, 'PUT', `/values/${encodeURIComponent(a1(tab, `A${start + 1}:D${end}`))}?valueInputOption=RAW`, { values: rows.slice(start, end) })
   }
-  return new Map([...parts].map(([k, arr]) => [k, arr.join('')]))
-}
-
-function buildRows(entries: Map<string, string>, now: string): string[][] {
-  const rows: string[][] = [['key', 'part', 'value', 'exportedAt']]
-  for (const [key, value] of entries) {
-    for (let i = 0, part = 0; i < Math.max(value.length, 1); i += CHUNK, part++) {
-      rows.push([key, String(part), value.slice(i, i + CHUNK), now])
-    }
-  }
-  return rows
-}
-
-async function readRemote(cfg: SheetsConfig): Promise<Map<string, string>> {
-  await ensureTab(cfg)
-  const res = await api(cfg, 'GET', `/values/${TAB}`) as { values?: string[][] }
-  return parseRows(res.values ?? [])
+  await api(cfg, 'POST', `/values/${encodeURIComponent(a1(tab, `A${rows.length + 1}:D`))}:clear`, {})
 }
 
 export async function testConnection(cfg: SheetsConfig): Promise<string> {
@@ -94,24 +125,31 @@ export async function testConnection(cfg: SheetsConfig): Promise<string> {
   return res.properties?.title ?? '(sem título)'
 }
 
-// Pull remote data, keep local edits made since the last sync, and write the merge back when there are local edits.
+// Baixa a planilha, mantém as edições locais feitas desde o último sync e regrava só as guias dessas edições.
 export async function syncWithSheets(): Promise<{ pulled: number; pushed: number }> {
   const cfg = getSheetsConfig()
-  const remote = await readRemote(cfg)
+  const have = await existingTabs(cfg)
+  const remote = await readRemote(cfg, have)
   const localEdits = storage.dirtyKeys().filter(isSynced)
-  storage.applyRemote(new Map([...remote].filter(([k]) => isSynced(k))), isSynced)
+  storage.applyRemote(new Map([...remote.values].filter(([k]) => isSynced(k))), isSynced)
 
   if (localEdits.length) {
-    const merged = new Map(remote)
-    for (const k of localEdits) {
-      const v = localStorage.getItem(k)
-      if (v === null) merged.delete(k)
-      else merged.set(k, v)
+    const now = new Date().toISOString()
+    // A guia geral antiga pode ter chaves de outras guias: elas vão para a guia certa e saem da geral
+    const tabs = new Set(localEdits.map(tabForKey))
+    for (const [tab, m] of remote.byTab) for (const k of m.keys()) if (tabForKey(k) !== tab) { tabs.add(tab); tabs.add(tabForKey(k)) }
+    for (const tab of tabs) {
+      const entries = new Map([...remote.values].filter(([k]) => tabForKey(k) === tab))
+      for (const k of localEdits) {
+        if (tabForKey(k) !== tab) continue
+        const v = localStorage.getItem(k)
+        if (v === null) entries.delete(k)
+        else entries.set(k, v)
+      }
+      await writeTab(cfg, have, tab, buildRows([...entries], now))
     }
-    await api(cfg, 'POST', `/values/${TAB}:clear`, {})
-    await api(cfg, 'PUT', `/values/${TAB}?valueInputOption=RAW`, { values: buildRows(merged, new Date().toISOString()) })
   }
   storage.clearDirty()
   localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString())
-  return { pulled: remote.size, pushed: localEdits.length }
+  return { pulled: remote.values.size, pushed: localEdits.length }
 }

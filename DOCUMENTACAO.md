@@ -199,7 +199,9 @@ Objetivo: medir quanto o motorista **realmente** demorou para encostar na mesa d
 - Estados da vaga (`stepBays`): livre (cinza) → chegando (amarelo) → **ocupada** (verde) após `dwellSec` (padrão 5 s) contínuos → saindo (amarelo) → livre após `leaveSec` (10 s) sem veículo. A hora da chegada é quando o veículo **apareceu**, não quando confirmou.
 - **Casamento com o SPX** (`matchCall`): chamada (`calledAt`) mais recente para a mesma mesa entre 2 h antes e 1 min depois da chegada. **Demora = chegada − chamada** (s). Sem chamada: tenta de novo a cada atualização da fila por 30 min; a fila é atualizada a cada 45 s enquanto a câmera roda.
 - Atraso: demora ≥ `lateMin` (padrão 5 min) fica vermelho. Histórico do dia ordenado pela maior demora, com foto JPEG de 480 px.
-- Configurações (câmera, vagas, confiança mín. 30%, tempos, retenção 30 dias) em `local:dock-cam:config`.
+- Configurações (câmera, vagas, confiança mín. 30%, tempos, retenção 30 dias, mostrar pessoas) em `local:dock-cam:config`.
+- **Pessoas**: com "Mostrar pessoas", o modelo também marca pessoas (classe COCO 0, retângulo laranja). Só aparecem no vídeo; **não ocupam vaga**. No filtro de sobreposição, pessoa e veículo não se anulam.
+- **Planilha a cada 1 min** (`SHEETS_SYNC_MS`, `syncCameraArrivals`): guia `camera-mesas`, uma linha legível por chegada (id, dia, mesa, motorista, id, AT, chamado, chegou, saiu, demora em min/s e os horários em ms). O computador com a câmera ligada **envia** (mantém só os dias da retenção); com a câmera parada, o computador **lê** e mostra o que os outros enviaram. Mescla por `id` (local vence). **A foto não vai para a planilha.**
 - Detector lido pelo main (`detector:assets`): a página roda em `file://`, onde `fetch` não lê arquivos.
 
 ### 4.8 Outras regras
@@ -243,12 +245,16 @@ Linhas `AM`/`PM1`/`PM2` mudam o turno; `"2 Região"` ou `"Região = 2"`; "sem di
 | `spx:analytics-filters`, `ui:*` | Preferências de tela (não sincroniza `ui:*`) |
 | `demo:active`, `demo:backup` | Modo demonstração |
 
-### 5.2 Sync com Google Sheets — `lib/sheetsSync.ts` + `lib/syncMerge.ts`
-- Planilha padrão configurável; guia **`app-data`**, linhas `[chave, parte, valor, exportadoEm]`, valor fatiado em **45 000** caracteres (limite de 50k/célula).
-- Sincroniza: `spx:*` (menos LOCAL_ONLY), `spx_ds_result`, `local:ds-routes`, `local:ct:*` e `spx:fwdorder` (do disco).
-- **Receber**: mescla (`mergeStored`) — listas unidas pelo 1º campo de identidade presente (`atId, id, driverId, tn, shipment_id, date, key, cluster, agency, name`); sem identidade fica a lista maior. `REPLACE_KEYS` (`spx:fwdorder`, `local:ds-routes`) = vence o mais novo.
-- **Enviar**: em lotes de ~2 MB para `app-data!A{i}:D{j}`, **sem limpar antes**; para no 1º erro do Google; só no fim limpa as linhas excedentes; depois relê e confere (aviso "X de N itens conferidos").
-- Mobile tem `sheetsSync.ts` próprio (mesmo formato) + envio automático.
+### 5.2 Sync com Google Sheets — `lib/sheetsLayout.ts` (igual no mobile) + `lib/sheetsSync.ts` + `lib/syncMerge.ts`
+- **Uma guia por tipo de dado** (`DATA_TABS` / `tabForKey`): `motoristas` (spx:drivers*, fiorino-ids), `workpref`, `callup` (+ contatados), `pacotes` (spx:fwdorder), `ds` (spx_ds_result, local:ds-routes), `rotas-pacotes` (local:ct:*), `rotas` (routes, overrides, noshow-*, novatos-log, routing-sheet-links), `carregamento` (queue, dock-*, load-windows, urgentes) e **`app-data`** (geral: o resto). Linhas `[key, part, value, exportedAt]`, valor fatiado em **30 000** caracteres (`SHEETS_CHUNK`; limite do Google 50 000).
+- **Migração automática**: a guia `app-data` era a guia única. Ao ler, chaves dela que pertencem a outra guia são lidas, mas a cópia da guia própria vence; ao enviar, vão para a guia certa e saem da geral.
+- **Leitura**: lista as guias existentes e lê todas numa chamada (`values:batchGet`, `UNFORMATTED_VALUE`).
+- **Receber**: mescla (`mergeStored`) — listas unidas pelo 1º campo de identidade (`atId, id, driverId, tn, shipment_id, date, key, cluster, agency, name`); sem identidade fica a lista maior. `REPLACE_KEYS` (`spx:fwdorder`, `local:ds-routes`) = vence o mais novo.
+- **Enviar (desktop)**: só regrava as guias que mudaram; cada guia em envios de até **1 000 000** caracteres (`SHEETS_BATCH_CHARS`), **sem limpar antes**, e no fim limpa as linhas que sobraram. Erro numa guia não impede as outras; o resultado lista guias atualizadas e guias com erro (mensagem real do Google, inclusive HTTP 413 "envio grande demais"). Depois relê e confere chave a chave.
+- **Mobile** (`syncWithSheets`, automático 4 s após mudanças): lê tudo, aplica, e regrava só as guias das chaves editadas no celular, no mesmo esquema (nunca limpa antes). Até dez/2026 (≤ 1.7.1) o mobile limpava a `app-data` inteira e regravava tudo num envio só — causa provável dos erros e da planilha vazia.
+- **Antes de gravar, aumenta a guia** (`ensureGrid`: linhas e colunas via `updateSheetProperties`). O `values.update` do Google não cria linhas: passar da última dá "exceeds grid limits" (caso real: `app-data` com 2 491 linhas, dez/2026).
+- Main (`sheets-request`): timeout **90 s**, erro com status HTTP, cria a guia só em gravações (leitura nunca cria), guias conhecidas em cache.
+- **Guia `camera-mesas`**: ver §4.7.1.
 
 ---
 
@@ -341,7 +347,7 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 | Serviço | Quem chama | Timeout | Sem rede / erro |
 |---|---|---|---|
 | SPX (`spx.shopee.com.br`) | `main/index.ts` `spxRequest` | 30 s (GET 15 s) | erro volta à tela; erro de sessão → pedir novo cURL; 90309999 = antirrobô (espaçar chamadas) |
-| Google Sheets | `main` `sheets-request` com token do usuário | **a verificar** (sem timeout explícito visto) | lança erro; envio para no 1º erro sem apagar a planilha |
+| Google Sheets | `main` `sheets-request` com token do usuário | 90 s | erro com o motivo do Google; guia com erro não impede as outras; nunca limpa antes de gravar |
 | Google OAuth | `main/googleAuth.ts` | **a verificar** | login falha com mensagem |
 | GitHub Releases | electron-updater | padrão da lib | `updater:error` |
 | Webcam | `Carregamento/Camera.tsx` | — | mensagem na tela; detecção 100% local |
@@ -368,8 +374,10 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 | slot de letra | 20 min | `queueListParser.ts` (`slotMin`) | início por letra e prazo |
 | `CALL_LIMIT_MIN` | 2 min | `Carregamento/index.tsx` | mesa em vermelho |
 | `DEFAULT_WINDOWS` | AM A 05:30; PM1/PM2 sem hora | `Carregamento/index.tsx` | janelas padrão |
-| `CHUNK` | 45 000 caracteres | `lib/sheetsSync.ts` | fatia por célula |
-| `BATCH_CHARS` | 2 000 000 | `lib/sheetsSync.ts` | tamanho de cada envio |
+| `SHEETS_CHUNK` | 30 000 caracteres | `lib/sheetsLayout.ts` | fatia por célula |
+| `SHEETS_BATCH_CHARS` | 1 000 000 | `lib/sheetsLayout.ts` | tamanho de cada envio |
+| `SHEETS_TIMEOUT_MS` / `TIMEOUT_MS` | 90 000 ms | `src/main/index.ts` / mobile `sheetsSync.ts` | chamada ao Google |
+| `SHEETS_SYNC_MS` | 60 000 ms | `Carregamento/Camera.tsx` | guia camera-mesas |
 | `AUTO_PUSH_DELAY` | 4 000 ms | `mobile-app/src/lib/sync.tsx` | envio automático |
 | `DETECT_INTERVAL_MS` | 500 ms | `Carregamento/Camera.tsx` | intervalo entre detecções |
 | `QUEUE_REFRESH_MS` | 45 000 ms | `Carregamento/Camera.tsx` | atualização da fila com a câmera ligada |
@@ -416,7 +424,6 @@ Pendentes:
 15. IDs de planilhas Google e Client ID Android estão no código (`fiorinoOverride.ts`, `sheetsSync.ts`, `mobile googleAuth.ts`, `app.json`) — não são segredos, mas identificam recursos; acesso depende do login.
 16. `mobile-app/service-account.local.json` existe localmente (gitignored) e o mobile depende de `jsrsasign` — **a verificar** se ainda é usado.
 17. `any` em `spxCallUpFetcher`, `spxForwardOrderFetcher`, `spxWorkPrefFetcher`, `spxBrAssignmentFetcher` (dados do SPX sem validação de formato).
-18. `sheets-request` sem timeout explícito (**a verificar**).
 
 **Typecheck do desktop**: `tsconfig.web.json` tem **26 erros antigos** (imports sem uso em `App.tsx`, tipos do Recharts em `Dashboard/charts`, `DriverMeta` etc.). Não é zero; ao validar, conferir que o número não aumentou.
 
@@ -424,6 +431,9 @@ Pendentes:
 - Precisão com a câmera **alta (vista de cima)** não validada: o YOLOX foi treinado com fotos de lado — **a verificar no hub**. O pilar central esconde parte das vagas 9–10.
 - O instalador leva o WASM do onnxruntime duas vezes (~15 MB cada): `node_modules/onnxruntime-web/dist` (lido pelo main) e `out/renderer/assets` (emitido pelo Vite).
 - Fotos mostram pessoas (motoristas/funcionários): ficam só no disco deste computador (LGPD) e são apagadas após a retenção.
+
+**Sync novo (dez/2026)**
+- O APK ≤ 1.7.1 ainda usa a guia única: só enxerga a `app-data` (geral) e, ao editar, limpa e regrava essa guia. Atualizar o celular junto com o desktop.
 
 **Riscos funcionais**
 19. Sync mescla listas pelo 1º campo de identidade; dado apagado num computador "volta" ao receber de outro.

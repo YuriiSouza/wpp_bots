@@ -129,10 +129,12 @@ export default function Configuracoes() {
     try {
       saveSheetsConfig(sheets)
       if (op === 'push') {
-        const { written, added, missing } = await pushToSheets()
-        setSheetsOp({ loading: false, msg: missing.length
-          ? `⚠ ${written - missing.length} de ${written} itens conferidos na planilha. Não chegaram: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''} — envie de novo.`
-          : `✓ ${written} itens na planilha, todos conferidos (dados somados com os que já estavam lá${added ? `; ${added} novos vieram da planilha para o app` : ''}).` })
+        const { written, added, missing, tabsWritten, failed } = await pushToSheets()
+        const failMsg = failed.length ? ` Guias com erro: ${failed.map(f => `${f.tab} (${f.error})`).join('; ')}.` : ''
+        const tabsMsg = tabsWritten.length ? ` Guias atualizadas: ${tabsWritten.join(', ')}.` : ' Nenhuma guia precisou mudar.'
+        setSheetsOp({ loading: false, msg: missing.length || failed.length
+          ? `⚠ ${written - missing.length} de ${written} itens conferidos na planilha.${failMsg}${missing.length ? ` Não chegaram: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? '…' : ''} — envie de novo.` : ''}`
+          : `✓ ${written} itens na planilha, todos conferidos (dados somados com os que já estavam lá${added ? `; ${added} novos vieram da planilha para o app` : ''}).${tabsMsg}` })
       } else {
         const { restored } = await pullFromSheets()
         setSheetsOp({ loading: false, msg: `✓ ${restored} itens da planilha somados aos do app. Recarregando…` })

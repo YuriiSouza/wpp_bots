@@ -132,6 +132,8 @@ model DriverQueueAvailability {
   id          String   @id @default(uuid())
   driverId    String
   clusters    String[]
+  bairros     String[] @default([]) // bairro principal + cidade marcados na enquete: "Bairro|Cidade"
+  dobras      String[] @default([]) // subconjunto de `bairros` onde o motorista topa dobrar (AM + PM)
   vehicleType String?
   date        String
   createdAt   DateTime @default(now())

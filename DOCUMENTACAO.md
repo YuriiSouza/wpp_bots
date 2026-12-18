@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `desktop-app/` | **SPX Analytics** — produto principal. Análise de motoristas, convocação, atribuição de rotas no SPX, carregamento, pacotes | Electron + electron-vite + React 18 + TS + Tailwind, Recharts, Leaflet, xlsx, papaparse | Ativo, release por tag |
 | `mobile-app/` | Versão Android do SPX Analytics (consulta + atribuição) | Expo SDK 57, expo-router (`src/app`), AsyncStorage | Ativo |
-| `backend/` | API NestJS + Prisma (Postgres) + Redis + bot do **Telegram** para motoristas pegarem rotas | NestJS, Prisma, Telegraf-like via HTTP, Google Sheets | Legado (fluxo antigo, bot) |
+| `backend/` | API NestJS + Prisma (Postgres) + Redis + bot do **Telegram** para motoristas pegarem rotas; enquete de convocação | NestJS, Prisma, Telegraf-like via HTTP, importação de arquivo TSV (Google Sheets removido) | Legado (fluxo antigo, bot) |
 | `frontend/` | Painel admin web do backend | Next.js 16, React 19, shadcn/ui | Legado |
 | `scripts/check-secrets.sh` | Hook pre-commit que bloqueia credenciais | sh | Ativo |
 | `.github/workflows/release-desktop.yml` | Build Windows + publica Release no GitHub ao enviar tag `v*` | GitHub Actions | Ativo |
@@ -260,16 +260,30 @@ Linhas `AM`/`PM1`/`PM2` mudam o turno; `"2 Região"` ou `"Região = 2"`; "sem di
 
 ## 6. Backend (`backend/`) — legado
 
-- `main.ts` → `AppModule` (`app.module.ts`): Config, Prisma, PgState, Data, Sync, Telegram, Redis, Sheets, Support, Public. Controller único efetivo: **`app.controller.ts`** (rotas `api/*`, `auth/*`, `acess/*`), lógica em **`app.service.ts` (7,5k linhas)**.
+- `main.ts` → `AppModule` (`app.module.ts`): Config, Prisma, PgState, Data, Sync, Telegram, Redis, Sheets, Support, Public, **Import**. Controller único efetivo: **`app.controller.ts`** (rotas `api/*`, `auth/*`, `acess/*`), lógica em **`app.service.ts` (7,5k linhas)**.
 - Os módulos `drivers/`, `auth/`, `faq/`, `dashboard/`, `routes-admin/` (rotas repetidas, nunca registrados no `AppModule`) foram removidos em dez/2026. `admin-common` só é usado por `support`.
 - `telegram/telegram.controller.ts`: bot para motoristas — menu `1` pegar rota, `2` ajuda (FAQ), `3` rota atual, `4` cancelar, `encerrar`; comandos `/meuchatid`, `/sync`, `/syncdriver`, `/logdiario`. Estado em Postgres (`pg-state/`: sessão, fila, kv, log, lock) e Redis. Mensagens em `telegram.messages.ts`.
-- `sync/sync.service.ts`: sincroniza Sheets ⇄ banco em intervalo. `sheets/sheets.service.ts`: conta de serviço Google (`GOOGLE_CREDENTIALS_B…`, `SHEET_ID`).
-- Prisma (`prisma/schema.prisma`): Driver, DriverAvailability, Route, DriverQueueAvailability, SyncLog, Hub, Analyst, SupportTicket/Message, AuditLog, SystemConfig, DriverBlocklist, BlockedQueueRequest, FaqItem, Telegram* .
-- Env: `PORT, DATABASE_URL, PGHOST, PGPORT, SHEET_ID, GOOGLE_CREDENTIALS_B*, GOOGLE_CLIENT_ID, SYNC_PASSWORD, PUBLIC_API_URL, NODE_ENV`. `backend/credentials/` é gitignored.
+- **Google Sheets REMOVIDO do backend (dez/2026).** Os dados entram por **importação de arquivo na tela** — `import/import.controller.ts`: `POST /api/admin/import/routes` (roteirização TSV → tabela Route, extrai **bairro principal** + cidade + veículo) e `POST /api/admin/import/drivers` (perfil TSV → Driver: status/DS/veículo, upsert). Parser espelha o `noshowRouteParser` do desktop-app + lê a coluna **Bairro**.
+- `sheets/sheets.service.ts`: virou **shim DB-only** (sem `googleapis`; **não exige credencial Google no boot**). Leituras retornam vazio; as escritas de atribuição gravam **só no Postgres** (`Route.requestedDriverId`) — o bot do Telegram **não escreve mais na planilha**.
+- `sync/sync.service.ts`: timer automático **desativado** e os `route.deleteMany({})` protegidos (só apagam/recarregam se houver dados — nunca zeram rotas à toa).
+- Prisma (`prisma/schema.prisma`): Driver, DriverAvailability, Route (`bairro`/`cidade` agora populados pela importação), **DriverQueueAvailability (ganhou `bairros[]` e `dobras[]` — a enquete de convocação)**, SyncLog, Hub, Analyst, SupportTicket/Message, AuditLog, SystemConfig, DriverBlocklist, BlockedQueueRequest, FaqItem, Telegram* . Migration `20261230164410_add_bairros_dobras_availability`.
+- Env: `PORT, DATABASE_URL, DIRECT_URL, PGHOST, PGPORT, GOOGLE_CLIENT_ID (login admin), SYNC_PASSWORD, PUBLIC_API_URL, NODE_ENV`. **`GOOGLE_CREDENTIALS_B*` e `SHEET_ID` não são mais necessários** (Sheets removido). `backend/credentials/` é gitignored.
 - `backend/README.md` é o template padrão do Nest (sem conteúdo do projeto).
+
+### 6.1 Convocação de amanhã — enquete pública (`public/public.controller.ts`)
+Fonte de disponibilidade do dia seguinte; **substitui o Work Preference**. Fluxo:
+1. Analista importa no dashboard a **roteirização do dia** (gera as rotas + a lista de bairros) e o **perfil de motoristas** (ver import acima).
+2. Liga a enquete: flag `system:availability:enabled` (Postgres via RedisService; admin `PUT /api/availability-enabled`).
+3. Motorista abre `/disponibilidade` e informa o ID:
+   - `GET /api/public/driver/:id` — bloqueia se a enquete está fechada, se o cadastro é **suspenso/deactivated** (`/suspend|deactiv/i` no `status`) ou `spxBlocklisted`, ou se já tem rota ativa; senão devolve DS/score/no-show/recusa e o que já registrou (`existingBairros`/`existingDobras`).
+   - `GET /api/public/bairros` — **bairro principal + cidade** (distintos) das rotas importadas; fallback: lista-mestre fixa `BAIRROS` enquanto não houver import.
+4. Marca os bairros que vai fazer e, em cada um, se topa **dobrar** (AM + PM). `POST /api/public/availability` `{driverId, bairros[], dobras[]}` → upsert `DriverQueueAvailability` por `{driverId, date}` (fica salva por data).
+- Chave de bairro: `"Bairro|Cidade"`, normalizada **NFC** (backend no emitir/gravar/ler + frontend no `keyOf`) para casar acentos; `dobras ⊆ bairros`.
 
 ## 7. Frontend (`frontend/`) — legado
 Next.js admin. Páginas em `app/dashboard/*` (audit, blocklist, bot-health, drivers, faq, history, metrics, noshow-reversion, overview, profile, route-consult, route-planning, routes, settings, support, sync), `app/login`, `app/disponibilidade` (pública, usa `/api/public/*`). Cliente HTTP em `lib/admin-api.ts`, `lib/support-api.ts`, `lib/api.ts`; auth em `hooks/use-auth.ts`; `lib/mock-data.ts` para dados falsos.
+- **`app/disponibilidade`** = enquete de convocação: ID do motorista → card com status/DS/score → bairros (vindos do import) agrupados por cidade, com toggle **Dobrar** por bairro.
+- **Dashboard**: card **"Importar arquivos"** (`components/dashboard/import-files.tsx`) sobe a roteirização do dia e o perfil de motoristas (TSV) para `POST /api/admin/import/{routes,drivers}` — substitui o Google Sheets.
 
 ---
 
@@ -438,6 +452,12 @@ Pendentes:
 **Riscos funcionais**
 19. Sync mescla listas pelo 1º campo de identidade; dado apagado num computador "volta" ao receber de outro.
 20. Chaves de localStorage sem versão de formato.
+
+**Backend sem Google Sheets (dez/2026)**
+21. **Migration no prod não é automática**: o start é `node dist/main.js` (sem `prisma migrate deploy`). Antes de subir o backend novo é obrigatório aplicar a migration `20261230164410_add_bairros_dobras_availability`, senão quebra (colunas `bairros`/`dobras` faltando).
+22. O bot do Telegram **não grava mais a atribuição na planilha** — só no Postgres (`Route.requestedDriverId`). Confirmar que nada externo ainda lê daquela guia.
+23. Telas que liam/escreviam no Sheets degradaram: `runRoutePlanning` não escreve mais a saída em planilha (só retorna no HTTP); mapas/labels de cluster que vinham do Sheets ficam vazios. Esperado — confirmar que não são mais usados.
+24. `sheets/sheets.service.ts` é um **shim DB-only** com o nome antigo; renomear classe/módulo é follow-up barato. Credencial dummy do Google pode sair do `.env` local (inócua).
 
 ## Apêndice A — Arquivos e linhas
 

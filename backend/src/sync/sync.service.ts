@@ -62,9 +62,9 @@ export class SyncService implements OnModuleInit {
   }
 
   onModuleInit() {
-    setInterval(() => {
-      void this.checkSchedule();
-    }, 60 * 1000);
+    // Google Sheets removido: não há mais fonte para sincronizar automaticamente.
+    // Os dados (rotas e motoristas) entram por importação de arquivo (ver ImportModule).
+    // Timer de sincronização desativado de propósito.
   }
 
   isPasswordValid(password: string) {
@@ -534,7 +534,10 @@ export class SyncService implements OnModuleInit {
     // Lê range largo para garantir que a coluna DS esteja incluída mesmo se a planilha
     // tiver crescido em colunas (passamos de A:BF para A:ZZ).
     const driverRows = await this.sheets.getRows(`'Perfil de Motorista'!A:ZZ`);
-    if (!driverRows.length) throw new Error('Planilha Perfil de Motorista vazia');
+    if (!driverRows.length) {
+      this.logSync('Sync motoristas: Sheets removido — use a importação de arquivo');
+      return 0;
+    }
     const [driverHeaders, ...driverData] = driverRows;
 
     const drivers = this.mapRows(driverHeaders, driverData);
@@ -884,13 +887,13 @@ export class SyncService implements OnModuleInit {
         rows: sheetRoutes.length,
       });
 
-      // Wipe + reload — fonte única de verdade é a planilha.
-      await this.prisma.route.deleteMany({});
-
       let availableCount = 0;
       let assignedCount = 0;
 
+      // Google Sheets removido: só apaga/recarrega se houver dados (hoje sempre vazio).
+      // A importação de arquivo (ImportModule) é a fonte das rotas agora.
       if (sheetRoutes.length) {
+        await this.prisma.route.deleteMany({});
         const data = sheetRoutes.map((r) => {
           const hasRequested = !!(r.requestedDriverId && r.requestedDriverId.trim());
           if (hasRequested) assignedCount += 1;
@@ -1012,10 +1015,11 @@ export class SyncService implements OnModuleInit {
       // Reaproveita o pipeline de rotas via Reatribuição.
       // Como já estamos com o lock, chamamos a leitura/escrita inline.
       const sheetRoutes = await this.sheets.getReatribuicaoRoutes();
-      await this.prisma.route.deleteMany({});
       let availableCount = 0;
       let assignedCount = 0;
+      // Google Sheets removido: só apaga/recarrega se houver dados (hoje sempre vazio).
       if (sheetRoutes.length) {
+        await this.prisma.route.deleteMany({});
         const data = sheetRoutes.map((r) => {
           const hasRequested = !!(r.requestedDriverId && r.requestedDriverId.trim());
           if (hasRequested) assignedCount += 1;

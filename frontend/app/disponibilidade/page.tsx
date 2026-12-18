@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { toast } from "sonner"
-import { CheckCircle2, Loader2, Search, MapPin, Info } from "lucide-react"
+import { CheckCircle2, Loader2, Search, MapPin, Info, Repeat } from "lucide-react"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
 
@@ -18,23 +18,25 @@ interface DriverInfo {
   ds: string | null
   noShowCount: number
   declineRate: number
-
+  status: string | null
 }
 
-interface ClusterOption {
-  cluster: string
-  vehicleType: string | null
+interface BairroOption {
+  bairro: string
+  cidade: string
 }
 
 type Step = "identify" | "select" | "done"
-
 type EditMode = "new" | "edit"
+
+/** Chave única por opção: "Bairro|Cidade" (normalizada NFC p/ casar acentos). É o que fica salvo em bairros/dobras. */
+const keyOf = (o: BairroOption) => `${o.bairro}|${o.cidade}`.normalize("NFC")
 
 const TOOLTIPS: Record<string, { label: string; description: string }> = {
   ds: {
     label: "DS — Desempenho de Serviço",
     description:
-      "Percentual de pacotes entregues com sucesso em relação ao total da rota. Calculado pela plataforma Amazon: (entregas realizadas ÷ total de paradas) × 100. Quanto mais alto, melhor.",
+      "Percentual de pacotes entregues com sucesso em relação ao total da rota. Quanto mais alto, melhor.",
   },
   noshow: {
     label: "No-Show",
@@ -49,7 +51,12 @@ const TOOLTIPS: Record<string, { label: string; description: string }> = {
   score: {
     label: "Score de Prioridade",
     description:
-      "Pontuação interna que define sua posição na fila de atribuição. Leva em conta DS, histórico de no-shows, recusas e outros indicadores. Quanto maior o score, maior a prioridade para receber rotas.",
+      "Pontuação interna que define sua posição na fila de atribuição. Leva em conta DS, histórico de no-shows, recusas e outros indicadores.",
+  },
+  dobra: {
+    label: "Dobra",
+    description:
+      "É pegar DUAS rotas no mesmo dia: uma de manhã (AM) e outra à tarde (PM), na mesma região. Marque onde você topa dobrar.",
   },
 }
 
@@ -134,8 +141,9 @@ export default function DisponibilidadePage() {
   const [editMode, setEditMode] = useState<EditMode>("new")
   const [driverId, setDriverId] = useState("")
   const [driver, setDriver] = useState<DriverInfo | null>(null)
-  const [clusters, setClusters] = useState<ClusterOption[]>([])
+  const [options, setOptions] = useState<BairroOption[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [dobras, setDobras] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(false)
 
   const handleIdentify = async () => {
@@ -149,16 +157,18 @@ export default function DisponibilidadePage() {
         toast.error(driverData.message || "Motorista não encontrado.")
         return
       }
-      const clustersRes = await fetch(`${API_URL}/api/public/clusters`)
-      const clustersData = await clustersRes.json()
+      const bairrosRes = await fetch(`${API_URL}/api/public/bairros`)
+      const bairrosData = await bairrosRes.json()
       setDriver(driverData.driver)
-      setClusters(clustersData.clusters || [])
-      if (driverData.existingClusters) {
+      setOptions(bairrosData.bairros || [])
+      if (driverData.existingBairros?.length) {
         setEditMode("edit")
-        setSelected(new Set(driverData.existingClusters as string[]))
+        setSelected(new Set(driverData.existingBairros as string[]))
+        setDobras(new Set((driverData.existingDobras as string[]) ?? []))
       } else {
         setEditMode("new")
         setSelected(new Set())
+        setDobras(new Set())
       }
       setStep("select")
     } catch {
@@ -168,18 +178,36 @@ export default function DisponibilidadePage() {
     }
   }
 
-  const toggleCluster = (cluster: string) => {
+  const toggleBairro = (key: string) => {
     setSelected((prev) => {
       const next = new Set(prev)
-      if (next.has(cluster)) next.delete(cluster)
-      else next.add(cluster)
+      if (next.has(key)) {
+        next.delete(key)
+        // Desmarcar o bairro remove a dobra dele também.
+        setDobras((d) => {
+          const nd = new Set(d)
+          nd.delete(key)
+          return nd
+        })
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  const toggleDobra = (key: string) => {
+    setDobras((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
 
   const handleSubmit = async () => {
     if (!driver || selected.size === 0) {
-      toast.error("Selecione pelo menos um cluster.")
+      toast.error("Selecione pelo menos um bairro.")
       return
     }
     setLoading(true)
@@ -187,7 +215,11 @@ export default function DisponibilidadePage() {
       const res = await fetch(`${API_URL}/api/public/availability`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ driverId: driver.id, clusters: Array.from(selected) }),
+        body: JSON.stringify({
+          driverId: driver.id,
+          bairros: Array.from(selected),
+          dobras: Array.from(dobras),
+        }),
       })
       const data = await res.json()
       if (!data.ok) {
@@ -202,6 +234,26 @@ export default function DisponibilidadePage() {
     }
   }
 
+  // Agrupa as opções por cidade, preservando a ordem de chegada.
+  const byCity: Array<{ cidade: string; items: BairroOption[] }> = []
+  for (const o of options) {
+    let group = byCity.find((g) => g.cidade === o.cidade)
+    if (!group) {
+      group = { cidade: o.cidade, items: [] }
+      byCity.push(group)
+    }
+    group.items.push(o)
+  }
+
+  const resetAll = () => {
+    setStep("identify")
+    setDriverId("")
+    setDriver(null)
+    setOptions([])
+    setSelected(new Set())
+    setDobras(new Set())
+  }
+
   return (
     <div className="min-h-screen bg-background flex items-center justify-center p-4">
       <div className="w-full max-w-md">
@@ -212,7 +264,7 @@ export default function DisponibilidadePage() {
           </div>
           <h1 className="text-2xl font-bold text-foreground">Disponibilidade de Rota</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Informe seu ID e selecione os clusters que você pode pegar hoje
+            Informe seu ID e marque os bairros que você vai fazer amanhã
           </p>
         </div>
 
@@ -222,7 +274,7 @@ export default function DisponibilidadePage() {
             <div className="space-y-2">
               <label className="text-sm font-medium text-foreground">Seu ID de motorista</label>
               <Input
-                placeholder="Ex: AMZ123456"
+                placeholder="Ex: 123456"
                 value={driverId}
                 onChange={(e) => setDriverId(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void handleIdentify()}
@@ -241,38 +293,39 @@ export default function DisponibilidadePage() {
           </div>
         )}
 
-        {/* Step: select clusters */}
+        {/* Step: select bairros */}
         {step === "select" && driver && (
           <div className="space-y-4">
             {/* Driver card */}
             <div className="rounded-2xl border bg-card p-4 shadow-sm space-y-4">
-              {/* Nome e veículo */}
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-semibold text-foreground text-lg">{driver.name || driver.id}</p>
                   <p className="text-xs text-muted-foreground font-mono">{driver.id}</p>
                 </div>
-                {driver.vehicleType && (
-                  <Badge variant="outline" className="text-sm">{driver.vehicleType}</Badge>
-                )}
+                <div className="flex flex-col items-end gap-1">
+                  {driver.vehicleType && (
+                    <Badge variant="outline" className="text-sm">{driver.vehicleType}</Badge>
+                  )}
+                  <Badge className="bg-emerald-500/15 text-emerald-600 border-emerald-500/30 text-xs">
+                    {driver.status || "Ativo"}
+                  </Badge>
+                </div>
               </div>
 
-              {/* Stats grid */}
               <div className="grid grid-cols-2 gap-2">
                 <StatCard
                   label="DS"
                   tooltipId="ds"
                   value={formatDs(driver.ds)}
-                  accent={
-                    (() => {
-                      const ds = parseDsValue(driver.ds)
-                      if (ds === null) return undefined
-                      if (ds >= 90) return "text-emerald-600"
-                      if (ds >= 70) return "text-lime-600"
-                      if (ds >= 30) return "text-amber-600"
-                      return "text-red-600"
-                    })()
-                  }
+                  accent={(() => {
+                    const ds = parseDsValue(driver.ds)
+                    if (ds === null) return undefined
+                    if (ds >= 90) return "text-emerald-600"
+                    if (ds >= 70) return "text-lime-600"
+                    if (ds >= 30) return "text-amber-600"
+                    return "text-red-600"
+                  })()}
                 />
                 <StatCard
                   label="No-Show"
@@ -286,15 +339,13 @@ export default function DisponibilidadePage() {
                   value={driver.declineRate > 0 ? `${driver.declineRate.toFixed(1)}%` : "0%"}
                   accent={driver.declineRate > 20 ? "text-amber-600" : undefined}
                 />
-              </div>
-
-              {/* Score — linha inteira */}
-              <div className="flex items-center justify-between rounded-xl border bg-primary/5 px-4 py-3">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-medium text-foreground">Score de Prioridade</span>
-                  <Tooltip id="score" />
+                <div className="flex flex-col gap-1 rounded-xl border bg-primary/5 p-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-muted-foreground">Score</span>
+                    <Tooltip id="score" />
+                  </div>
+                  <span className="text-xl font-bold text-primary">{String(driver.priorityScore)}</span>
                 </div>
-                <span className="text-2xl font-bold text-primary">{String(driver.priorityScore)}</span>
               </div>
             </div>
 
@@ -302,66 +353,87 @@ export default function DisponibilidadePage() {
             {editMode === "edit" && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 px-4 py-3 text-sm text-amber-700 flex items-center gap-2">
                 <span className="text-base">✏️</span>
-                <span>Você já registrou disponibilidade hoje. Edite as regiões e confirme para atualizar.</span>
+                <span>Você já registrou disponibilidade hoje. Edite os bairros e confirme para atualizar.</span>
               </div>
             )}
 
-            {/* Clusters */}
+            {/* Como funciona a dobra */}
+            <div className="rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-xs text-muted-foreground flex items-start gap-2">
+              <Repeat className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+              <span>
+                Marque os bairros que você <b>vai fazer</b>. No bairro que você também topa{" "}
+                <b>dobrar</b> (pegar uma rota de manhã e outra à tarde), ative o botão <b>Dobrar</b>.
+              </span>
+            </div>
+
+            {/* Bairros por cidade */}
             <div className="rounded-2xl border bg-card p-4 shadow-sm">
               <div className="flex items-center justify-between mb-3">
                 <p className="text-sm font-semibold text-foreground">
-                  Selecione as regiões que você pode atender hoje
-                  <span className="ml-2 text-muted-foreground font-normal text-xs">({clusters.length} disponíveis)</span>
+                  Bairros que você pode atender
+                  <span className="ml-2 text-muted-foreground font-normal text-xs">({options.length})</span>
                 </p>
-                {clusters.length > 0 && (
-                  <button
-                    type="button"
-                    className="text-xs text-primary underline-offset-2 hover:underline shrink-0"
-                    onClick={() => {
-                      if (selected.size === clusters.length) {
-                        setSelected(new Set())
-                      } else {
-                        setSelected(new Set(clusters.map((c) => c.cluster)))
-                      }
-                    }}
-                  >
-                    {selected.size === clusters.length ? "Desmarcar tudo" : "Selecionar tudo"}
-                  </button>
-                )}
               </div>
-              {clusters.length === 0 ? (
+
+              {options.length === 0 ? (
                 <p className="text-sm text-muted-foreground text-center py-4">
-                  Nenhuma região disponível no momento.
+                  Nenhum bairro disponível no momento.
                 </p>
               ) : (
-                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                  {clusters.map((c) => (
-                    <label
-                      key={c.cluster}
-                      className="flex items-center gap-3 rounded-lg border border-border/50 p-3 cursor-pointer hover:bg-muted/40 transition-colors"
-                    >
-                      <Checkbox
-                        checked={selected.has(c.cluster)}
-                        onCheckedChange={() => toggleCluster(c.cluster)}
-                      />
-                      <span className="text-sm font-medium text-foreground flex-1">{c.cluster}</span>
-                    </label>
+                <div className="space-y-4 max-h-[420px] overflow-y-auto pr-1">
+                  {byCity.map((group) => (
+                    <div key={group.cidade} className="space-y-1.5">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide px-1">
+                        {group.cidade}
+                      </p>
+                      {group.items.map((o) => {
+                        const key = keyOf(o)
+                        const isSel = selected.has(key)
+                        const isDobra = dobras.has(key)
+                        return (
+                          <div
+                            key={key}
+                            className={`flex items-center gap-3 rounded-lg border p-3 transition-colors ${
+                              isSel ? "border-primary/40 bg-primary/5" : "border-border/50"
+                            }`}
+                          >
+                            <label className="flex items-center gap-3 flex-1 cursor-pointer">
+                              <Checkbox checked={isSel} onCheckedChange={() => toggleBairro(key)} />
+                              <span className="text-sm font-medium text-foreground">{o.bairro}</span>
+                            </label>
+                            {isSel && (
+                              <button
+                                type="button"
+                                onClick={() => toggleDobra(key)}
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold border transition-colors ${
+                                  isDobra
+                                    ? "bg-amber-500 text-white border-amber-500"
+                                    : "bg-transparent text-muted-foreground border-border hover:border-amber-400"
+                                }`}
+                                aria-pressed={isDobra}
+                              >
+                                <Repeat className="h-3 w-3" />
+                                Dobrar
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
                   ))}
                 </div>
               )}
+
               {selected.size > 0 && (
-                <p className="text-xs text-muted-foreground mt-2 text-right">
-                  {selected.size} região{selected.size !== 1 ? "ões" : ""} selecionada{selected.size !== 1 ? "s" : ""}
+                <p className="text-xs text-muted-foreground mt-3 text-right">
+                  {selected.size} bairro{selected.size !== 1 ? "s" : ""} ·{" "}
+                  <span className="text-amber-600 font-medium">{dobras.size} com dobra</span>
                 </p>
               )}
             </div>
 
             <div className="flex gap-3">
-              <Button
-                variant="outline"
-                className="flex-1 h-11"
-                onClick={() => { setStep("identify"); setDriver(null); setSelected(new Set()) }}
-              >
+              <Button variant="outline" className="flex-1 h-11" onClick={resetAll}>
                 Voltar
               </Button>
               <Button
@@ -387,14 +459,11 @@ export default function DisponibilidadePage() {
                 {editMode === "edit" ? "Disponibilidade atualizada!" : "Disponibilidade registrada!"}
               </p>
               <p className="text-sm text-muted-foreground mt-1">
-                Você marcou {selected.size} região{selected.size !== 1 ? "ões" : ""}. O analista vai atribuir a melhor rota para você.
+                Você marcou {selected.size} bairro{selected.size !== 1 ? "s" : ""}
+                {dobras.size > 0 ? `, ${dobras.size} com dobra` : ""}. O analista vai atribuir a melhor rota para você.
               </p>
             </div>
-            <Button
-              variant="outline"
-              className="w-full h-11"
-              onClick={() => { setStep("identify"); setDriverId(""); setDriver(null); setSelected(new Set()) }}
-            >
+            <Button variant="outline" className="w-full h-11" onClick={resetAll}>
               Registrar outra disponibilidade
             </Button>
           </div>

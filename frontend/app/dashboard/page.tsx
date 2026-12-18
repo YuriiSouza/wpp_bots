@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { PageHeader } from "@/components/page-header"
 import { KpiCards } from "@/components/dashboard/kpi-cards"
+import { ImportFiles } from "@/components/dashboard/import-files"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -67,6 +68,8 @@ export default function DashboardPage() {
           <h2 className="text-2xl font-bold text-foreground">Dashboard Executivo</h2>
           <p className="text-sm text-muted-foreground">Visao geral operacional em tempo real</p>
         </div>
+
+        <ImportFiles onImported={() => window.location.reload()} />
 
         {isLoading || !dashboard ? (
           <div className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">

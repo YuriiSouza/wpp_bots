@@ -11,6 +11,7 @@ import { DataModule } from './data/data.module';
 import { SupportModule } from './support/support.module';
 import { PgStateModule } from './pg-state/pg-state.module';
 import { PublicModule } from './public/public.module';
+import { ImportModule } from './import/import.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { PublicModule } from './public/public.module';
     SheetsModule,
     SupportModule,
     PublicModule,
+    ImportModule,
   ],
   controllers: [AppController],
   providers: [AppService],

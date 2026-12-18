@@ -1,3 +1,4 @@
+import { LOCAL_ONLY_KEYS } from './syncKeys'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, AppState, Pressable, Text } from 'react-native'
 import { router } from 'expo-router'
@@ -55,7 +56,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => storage.subscribe(() => {
     void isSignedIn().then(setConfigured)
     if (running.current) return
-    const pending = storage.dirtyKeys().some(k => k.startsWith('spx:') && k !== 'spx:header' && k !== 'spx:sheets-config' && k !== 'spx:credentials')
+    const pending = storage.dirtyKeys().some(k => k.startsWith('spx:') && !LOCAL_ONLY_KEYS.has(k))
     if (!pending) return
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => { sync() }, AUTO_PUSH_DELAY)

@@ -1,3 +1,4 @@
+import { LOCAL_ONLY_KEYS } from './syncKeys'
 // Dados fictícios para demonstração (vídeos, prints). Nenhum nome, ID, telefone ou AT aqui é real.
 import { localStore, type StoredDriver } from './localStore'
 import { reportStore } from './reportStore'
@@ -15,7 +16,7 @@ import type { DriverAvailability, WorkPreferenceData } from './workPreferencePar
 import type { RawRoute } from './types'
 
 export const DEMO_FLAG = 'demo:active'
-const LOCAL_ONLY = new Set(['spx:sheets-config', 'spx:credentials'])
+const LOCAL_ONLY = LOCAL_ONLY_KEYS
 const isAppKey = (k: string) => (k.startsWith('spx:') || k === 'spx_ds_result') && !LOCAL_ONLY.has(k)
 
 export const isDemoActive = () => localStorage.getItem(DEMO_FLAG) === '1'

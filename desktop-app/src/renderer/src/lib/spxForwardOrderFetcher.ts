@@ -1,3 +1,5 @@
+import { isExcluded } from './forwardOrderParser'
+import { spxPostHeaders } from './spxCommon'
 import type { ForwardOrderAnalysis, ForwardPackage, DriverForwardStats, PivotRow } from './forwardOrderParser'
 
 const PAGE_SIZE = 100
@@ -9,18 +11,6 @@ const STATUS_MAP: Record<number, 'OnHold' | 'Delivering'> = {
   5: 'Delivering',
 }
 
-const EXCLUDED_REASONS = new Set([
-  'Do not deliver',
-  'Parcel lost',
-  'Parcel damaged',
-])
-
-function isExcluded(reason: string): boolean {
-  if (!reason || reason === 'Normal') return false
-  if (EXCLUDED_REASONS.has(reason)) return true
-  if (reason.toLowerCase().includes('parcel')) return true
-  return false
-}
 
 function tsToDate(ts: number): Date {
   return new Date(ts * 1000)
@@ -48,18 +38,7 @@ async function fetchPage(
   pageno: number,
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/api/fleet_order/order/tracking_list/search'
-  const headers: Record<string, string> = {
-    'accept': 'application/json, text/plain, */*',
-    'app': 'FMS Portal',
-    'content-type': 'application/json;charset=UTF-8',
-    'cookie': creds['cookie'] ?? '',
-    'device-id': creds['device-id'] ?? '',
-    'origin': 'https://spx.shopee.com.br',
-    'referer': 'https://spx.shopee.com.br/',
-    'x-csrftoken': creds['x-csrftoken'] ?? '',
-    'x-sap-ri': creds['x-sap-ri'] ?? '',
-    'x-sap-sec': creds['x-sap-sec'] ?? '',
-  }
+  const headers = spxPostHeaders(creds)
   const body = JSON.stringify({
     order_status: '2,5',
     count: PAGE_SIZE,

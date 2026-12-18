@@ -1,3 +1,4 @@
+import { parseCsv } from './csv'
 export interface BrAssignmentEntry {
   atId: string
   driverName: string
@@ -8,10 +9,10 @@ export interface BrAssignmentEntry {
 // Parses the br_assignment_task CSV. One row per package, so deduplicate by Task ID.
 export function parseBrAssignment(csv: string): Map<string, BrAssignmentEntry> {
   const result = new Map<string, BrAssignmentEntry>()
-  const lines = csv.split('\n')
+  const lines = parseCsv(csv)
   if (lines.length < 2) return result
 
-  const header = lines[0].split(',')
+  const header = lines[0]
   const idx = {
     taskId: header.findIndex(h => h.trim() === 'Task ID'),
     driverName: header.findIndex(h => h.trim() === 'Driver name'),
@@ -20,7 +21,7 @@ export function parseBrAssignment(csv: string): Map<string, BrAssignmentEntry> {
   }
 
   for (let i = 1; i < lines.length; i++) {
-    const row = splitCsvRow(lines[i])
+    const row = lines[i]
     if (row.length < 4) continue
 
     const atId = row[idx.taskId]?.trim()
@@ -38,21 +39,6 @@ export function parseBrAssignment(csv: string): Map<string, BrAssignmentEntry> {
     })
   }
 
-  return result
-}
-
-// Splits a CSV row handling quoted fields with commas inside
-function splitCsvRow(line: string): string[] {
-  const result: string[] = []
-  let current = ''
-  let inQuotes = false
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
-    if (ch === '"') { inQuotes = !inQuotes }
-    else if (ch === ',' && !inQuotes) { result.push(current); current = '' }
-    else { current += ch }
-  }
-  result.push(current)
   return result
 }
 

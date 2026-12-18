@@ -3,7 +3,9 @@ import { AlertaDisponibilidade, useAvailabilityIssues } from '../AlertaDisponibi
 import { useMemo, useState, useEffect, useCallback } from 'react'
 import { parseSpxCurl, curlProblem } from '../../lib/spxCurl'
 import { findSwaps, VehicleSwapModal, type SwapPair } from './VehicleSwap'
-import { coversCluster, splitClusters } from '../../lib/clusterMatch'
+import { coversCluster, splitClusters, normCluster } from '../../lib/clusterMatch'
+import { normalizeVehicle, INTERIOR_CLUSTERS } from '../../lib/vehicle'
+import { getSpxCreds, saveSpxCreds, clearSpxCreds } from '../../lib/spxCommon'
 import type { StoredDriver } from '../../lib/localStore'
 import type { DriverResult } from '../../lib/types'
 import type { ForwardOrderAnalysis } from '../../lib/forwardOrderParser'
@@ -40,17 +42,9 @@ function saveManualBlocks(blocks: ManualBlock[]) {
 
 // ─── SPX integration ──────────────────────────────────────────────────────────
 
-const SPX_CREDS_KEY = 'spx:credentials'
 
 const parseCurl = parseSpxCurl
 
-function getSpxCreds(): Record<string, string> | null {
-  try { const raw = localStorage.getItem(SPX_CREDS_KEY); return raw ? JSON.parse(raw) : null } catch { return null }
-}
-
-function saveSpxCreds(creds: Record<string, string>) {
-  localStorage.setItem(SPX_CREDS_KEY, JSON.stringify(creds))
-}
 
 // Espaça as gravações no SPX: rajadas seguidas disparam o antirrobô (erro 90309999)
 let lastSpxWrite = 0
@@ -104,7 +98,6 @@ async function spxReassign(driverId: string, atId: string): Promise<{ ok: boolea
   return { ok: false, message: `${lastMsg} — tentei 4 vezes; tente de novo em instantes ou cole um cURL novo` }
 }
 
-const normCluster = (c: string) => c.trim().toUpperCase().replace(/\s+/g, '')
 
 // ─── types ───────────────────────────────────────────────────────────────────
 
@@ -126,21 +119,6 @@ interface LocalDriver {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-const INTERIOR_CLUSTERS = new Set([
-  'Abadiania - z', 'Campo Limpo', 'Gameleira de Goias', 'Goianapolis',
-  'Leopoldo de Bulhões', 'Neropolis', 'Nova Veneza', 'Ouro Verde',
-  'Silvania', 'Terezopolis', 'Vianópolis - z',
-])
-
-function normalizeVehicle(v?: string | null) {
-  if (!v) return null
-  const s = v.trim().toLowerCase()
-  if (s.includes('moto')) return 'MOTO'
-  if (s.includes('fiorino')) return 'FIORINO'
-  if (s.includes('van')) return 'VAN'
-  if (s.includes('passeio')) return 'PASSEIO'
-  return s.toUpperCase()
-}
 
 function vehiclePriority(driverV: string | null, routeV: string | null) {
   const d = normalizeVehicle(driverV); const r = normalizeVehicle(routeV)
@@ -3173,7 +3151,7 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
           >Salvar credenciais</Btn>
           {spxConfigured && (
             <Btn variant="danger" onClick={() => {
-              localStorage.removeItem(SPX_CREDS_KEY)
+              clearSpxCreds()
               setSpxConfigured(false)
               setSpxModalOpen(false)
             }}>Remover</Btn>

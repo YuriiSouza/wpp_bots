@@ -1,3 +1,4 @@
+import { LOCAL_ONLY_KEYS } from './syncKeys'
 import { diskStore } from './diskStore'
 import { mergeStored } from './syncMerge'
 const CONFIG_KEY = 'spx:sheets-config'
@@ -18,7 +19,7 @@ function newest(a: string | null, b: string | null): string | null {
   const t = (v: string) => { try { return Date.parse((JSON.parse(v) as { importedAt?: string }).importedAt ?? '') || 0 } catch { return 0 } }
   return t(b) > t(a) ? b : a
 }
-const LOCAL_ONLY = new Set([CONFIG_KEY, 'spx:header', 'spx:credentials'])
+const LOCAL_ONLY = LOCAL_ONLY_KEYS
 
 export interface SheetsConfig {
   spreadsheetId: string

@@ -1,4 +1,5 @@
 import { splitClusters } from './clusterMatch'
+import { normalizeVehicle, INTERIOR_CLUSTERS } from './vehicle'
 export interface LocalRoute {
   id: string
   atId: string
@@ -21,21 +22,6 @@ export interface LocalRoute {
   assignedDriverName: string | null
 }
 
-const INTERIOR_CLUSTERS = new Set([
-  'Abadiania - z', 'Campo Limpo', 'Gameleira de Goias', 'Goianapolis',
-  'Leopoldo de Bulhões', 'Neropolis', 'Nova Veneza', 'Ouro Verde',
-  'Silvania', 'Terezopolis', 'Vianópolis - z',
-])
-
-function normalizeVehicle(v: string | null | undefined): string | null {
-  if (!v?.trim()) return null
-  const s = v.trim().toLowerCase()
-  if (s.includes('moto')) return 'MOTO'
-  if (s.includes('fiorino')) return 'FIORINO'
-  if (s.includes('van')) return 'VAN'
-  if (s.includes('passeio')) return 'PASSEIO'
-  return s.toUpperCase()
-}
 
 function parseVolume(v: string): number | null {
   // Brazilian thousands separator: "1.023" = 1023

@@ -1,3 +1,4 @@
+import { LOCAL_ONLY_KEYS } from './syncKeys'
 import { storage } from './storage'
 import { getValidAccessToken } from './googleAuth'
 
@@ -11,7 +12,7 @@ export interface SheetsConfig {
   spreadsheetId: string
 }
 
-const LOCAL_ONLY = new Set([CONFIG_KEY, 'spx:header', 'spx:credentials'])
+const LOCAL_ONLY = LOCAL_ONLY_KEYS
 // Mantém em paridade com o app do PC (sheetsSync.ts): além de spx:* e spx_ds_result,
 // sincroniza os pacotes das rotas (local:ct:DIA:TURNO) e o histórico de rotas do DS
 // (local:ds-routes, usado pela tela Novatos). O PC é quem produz esses dados.

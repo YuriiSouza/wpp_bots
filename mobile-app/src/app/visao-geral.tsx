@@ -4,6 +4,7 @@ import DayShiftBar from '@/components/DayShiftBar'
 import { Btn, C, Card, Chip, Empty, Input, PhoneActions, Row, Segmented, SHIFT_COLOR, Stat, StatRow, T, copy } from '@/components/ui'
 import { useAppData } from '@/lib/appData'
 import { routeStore } from '@/lib/routeStore'
+import { normalizeVehicle } from '@/lib/vehicle'
 import type { LocalRoute } from '@/lib/noshowRouteParser'
 
 function compareGaiola(a: string | null, b: string | null) {
@@ -13,16 +14,6 @@ function compareGaiola(a: string | null, b: string | null) {
   if (!pa) return 1
   if (!pb) return -1
   return pa.l !== pb.l ? pa.l.localeCompare(pb.l) : pa.n - pb.n
-}
-
-function normalizeVehicle(v?: string | null) {
-  if (!v?.trim()) return null
-  const s = v.trim().toLowerCase()
-  if (s.includes('moto')) return 'MOTO'
-  if (s.includes('fiorino')) return 'FIORINO'
-  if (s.includes('van')) return 'VAN'
-  if (s.includes('passeio')) return 'PASSEIO'
-  return s.toUpperCase()
 }
 
 function vehicleRequired(r: LocalRoute) {

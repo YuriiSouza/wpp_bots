@@ -1,4 +1,5 @@
-import { useState, useMemo, useRef, useEffect } from 'react'
+import { useState, useMemo } from 'react'
+import { DateRangePicker } from '../CallUp'
 import type { AnalysisResult, ParsedRoute } from '../../lib/types'
 import {
   computeDriverResults,
@@ -75,121 +76,6 @@ function ToggleChip({ label, active, onClick }: { label: string; active: boolean
 }
 
 // ─── DateRangePicker (same as CallUp) ─────────────────────────────────────────
-function DateRangePicker({ from, to, onChange, availableDates }: {
-  from: string; to: string
-  onChange: (from: string, to: string) => void
-  availableDates: string[]
-}) {
-  const [open, setOpen] = useState(false)
-  const [selecting, setSelecting] = useState<'from' | 'to'>('from')
-  const [hovered, setHovered] = useState('')
-  const [viewYear, setViewYear] = useState(() => {
-    const ref = from || availableDates[0] || new Date().toISOString().slice(0, 7)
-    return parseInt(ref.slice(0, 4))
-  })
-  const [viewMonth, setViewMonth] = useState(() => {
-    const ref = from || availableDates[0] || new Date().toISOString().slice(0, 7)
-    return parseInt(ref.slice(5, 7)) - 1
-  })
-  const ref = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [])
-
-  const label = from || to ? `${from || '—'}  →  ${to || '—'}` : 'Selecionar período'
-  const daysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate()
-  const firstDayOfWeek = (y: number, m: number) => new Date(y, m, 1).getDay()
-  const prevMonth = () => { if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y - 1) } else setViewMonth(m => m - 1) }
-  const nextMonth = () => { if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y + 1) } else setViewMonth(m => m + 1) }
-  const monthName = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][viewMonth]
-  const available = new Set(availableDates)
-
-  const handleDay = (dateStr: string) => {
-    if (!available.has(dateStr)) return
-    if (selecting === 'from') {
-      onChange(dateStr, to && dateStr > to ? '' : to)
-      setSelecting('to')
-    } else {
-      if (dateStr < from) { onChange(dateStr, from); setSelecting('from') }
-      else { onChange(from, dateStr); setOpen(false); setSelecting('from') }
-    }
-  }
-
-  const inRange = (d: string) => {
-    const end = selecting === 'to' && hovered ? hovered : to
-    return from && end && d > (from < end ? from : end) && d < (from < end ? end : from)
-  }
-  const isEdge = (d: string) => d === from || d === to || (selecting === 'to' && d === hovered)
-  const days = daysInMonth(viewYear, viewMonth)
-  const startPad = firstDayOfWeek(viewYear, viewMonth)
-
-  return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button onClick={() => setOpen(o => !o)} style={{
-        background: open || from || to ? 'rgba(59,130,246,.15)' : '#13151f',
-        border: `1px solid ${open || from || to ? 'rgba(59,130,246,.4)' : '#2d3048'}`,
-        color: from || to ? '#60a5fa' : '#8892a4',
-        borderRadius: 7, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
-        display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap',
-      }}>
-        📅 {label}
-        {(from || to) && (
-          <span onClick={e => { e.stopPropagation(); onChange('', ''); setSelecting('from') }}
-            style={{ color: '#64748b', fontWeight: 400, marginLeft: 2 }}>✕</span>
-        )}
-      </button>
-      {open && (
-        <div style={{
-          position: 'absolute', top: '110%', left: 0, zIndex: 999,
-          background: '#13151f', border: '1px solid #2d3048', borderRadius: 10,
-          padding: 16, boxShadow: '0 8px 32px rgba(0,0,0,.5)', minWidth: 260,
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-            <button onClick={prevMonth} style={{ background: 'none', border: 'none', color: '#8892a4', cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>‹</button>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#e2e8f0' }}>{monthName} {viewYear}</span>
-            <button onClick={nextMonth} style={{ background: 'none', border: 'none', color: '#8892a4', cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>›</button>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, marginBottom: 4 }}>
-            {['D','S','T','Q','Q','S','S'].map((d, i) => (
-              <div key={i} style={{ textAlign: 'center', fontSize: 10, color: '#64748b', fontWeight: 600 }}>{d}</div>
-            ))}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2 }}>
-            {Array.from({ length: startPad }).map((_, i) => <div key={`p${i}`} />)}
-            {Array.from({ length: days }).map((_, i) => {
-              const day = i + 1
-              const dateStr = `${viewYear}-${String(viewMonth + 1).padStart(2,'0')}-${String(day).padStart(2,'0')}`
-              const isAvail = available.has(dateStr)
-              const edge = isEdge(dateStr)
-              const range = inRange(dateStr)
-              return (
-                <div key={day}
-                  onClick={() => handleDay(dateStr)}
-                  onMouseEnter={() => selecting === 'to' && setHovered(dateStr)}
-                  onMouseLeave={() => setHovered('')}
-                  style={{
-                    textAlign: 'center', fontSize: 12, padding: '5px 0', borderRadius: 5,
-                    cursor: isAvail ? 'pointer' : 'default',
-                    color: edge ? '#fff' : range ? '#60a5fa' : isAvail ? '#e2e8f0' : '#374151',
-                    background: edge ? '#3b82f6' : range ? 'rgba(59,130,246,.15)' : 'transparent',
-                    fontWeight: edge ? 700 : 400,
-                  }}>
-                  {day}
-                </div>
-              )
-            })}
-          </div>
-          <p style={{ margin: '10px 0 0', fontSize: 10, color: '#64748b', textAlign: 'center' }}>
-            {selecting === 'from' ? 'Clique para selecionar o início' : 'Clique para selecionar o fim'}
-          </p>
-        </div>
-      )}
-    </div>
-  )
-}
 
 export default function Dashboard({ result, fileName, onReset, parsedRoutes = [] }: Props) {
   const [tab, setTab] = useState('visao-geral')

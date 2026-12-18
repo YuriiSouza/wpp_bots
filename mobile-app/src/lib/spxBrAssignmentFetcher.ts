@@ -1,3 +1,4 @@
+import { spxPostHeaders } from './spxCommon'
 import type { BrAssignmentEntry } from './brAssignmentParser'
 
 const PAGE_SIZE = 100
@@ -28,18 +29,7 @@ async function fetchPage(
   extraFilters: Record<string, unknown> = {},
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/spx_delivery/admin/assignment/assignment_task/search/v2'
-  const headers: Record<string, string> = {
-    'accept': 'application/json, text/plain, */*',
-    'app': 'FMS Portal',
-    'content-type': 'application/json;charset=UTF-8',
-    'cookie': creds['cookie'] ?? '',
-    'device-id': creds['device-id'] ?? '',
-    'origin': 'https://spx.shopee.com.br',
-    'referer': 'https://spx.shopee.com.br/',
-    'x-csrftoken': creds['x-csrftoken'] ?? '',
-    'x-sap-ri': creds['x-sap-ri'] ?? '',
-    'x-sap-sec': creds['x-sap-sec'] ?? '',
-  }
+  const headers = spxPostHeaders(creds)
   const body = JSON.stringify({ pageno, count: PAGE_SIZE, search_type: 0, ...extraFilters })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

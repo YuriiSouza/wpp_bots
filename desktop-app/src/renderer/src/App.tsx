@@ -1,3 +1,4 @@
+import { getSpxCreds, saveSpxCreds, clearSpxCreds } from './lib/spxCommon'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { parseSpxCurl, curlProblem } from './lib/spxCurl'
 import type { AnalysisResult, ParsedRoute } from './lib/types'
@@ -115,7 +116,7 @@ export default function App() {
   const [selectedDay, setSelectedDay] = useState<string>(() => loadHeader().day ?? localDateStr())
   const [selectedShift, setSelectedShift] = useState<Shift>(() => loadHeader().shift ?? 'AM')
   const [spxHeaderOpen, setSpxHeaderOpen] = useState(false)
-  const [spxConfigured, setSpxConfigured] = useState(() => !!localStorage.getItem('spx:credentials'))
+  const [spxConfigured, setSpxConfigured] = useState(() => !!getSpxCreds())
 
   const handleDayChange = (d: string) => {
     setSelectedDay(d)
@@ -461,13 +462,11 @@ export default function App() {
 
 // ─── SPX Modal (global, shared) ───────────────────────────────────────────────
 
-const SPX_CREDS_KEY = 'spx:credentials'
-
 const parseCurl = parseSpxCurl
 
 function SpxModal({ onClose, onSaved, onRemoved }: { onClose: () => void; onSaved: () => void; onRemoved: () => void }) {
   const [curlInput, setCurlInput] = useState('')
-  const hasExisting = !!localStorage.getItem(SPX_CREDS_KEY)
+  const hasExisting = !!getSpxCreds()
   const parsed = curlInput ? parseCurl(curlInput) : null
   const hasMin = !!(parsed?.['cookie'] && parsed?.['x-csrftoken'])
   const hasAll = hasMin && !!(parsed?.['x-sap-ri'] && parsed?.['x-sap-sec'])
@@ -507,12 +506,12 @@ function SpxModal({ onClose, onSaved, onRemoved }: { onClose: () => void; onSave
           <button onClick={onClose} style={{ background: 'transparent', border: '1px solid #2d3048', color: '#e2e8f0', borderRadius: 7, padding: '6px 14px', fontSize: 12, cursor: 'pointer' }}>Cancelar</button>
           <button
             disabled={!curlInput.trim() || !hasMin}
-            onClick={() => { localStorage.setItem(SPX_CREDS_KEY, JSON.stringify(parseCurl(curlInput))); onSaved() }}
+            onClick={() => { saveSpxCreds(parseCurl(curlInput)); onSaved() }}
             style={{ background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 7, padding: '6px 14px', fontSize: 12, fontWeight: 600, cursor: !curlInput.trim() || !hasMin ? 'default' : 'pointer', opacity: !curlInput.trim() || !hasMin ? .45 : 1 }}>
             Salvar credenciais
           </button>
           {hasExisting && (
-            <button onClick={() => { localStorage.removeItem(SPX_CREDS_KEY); onRemoved() }}
+            <button onClick={() => { clearSpxCreds(); onRemoved() }}
               style={{ background: 'rgba(239,68,68,.15)', color: '#f87171', border: '1px solid rgba(239,68,68,.3)', borderRadius: 7, padding: '6px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
               Remover
             </button>
@@ -768,10 +767,6 @@ function SpxAtDriversCard({ selectedDay, selectedShift }: { selectedDay: string;
   )
 }
 
-const SPX_CREDS_KEY_UP = 'spx:credentials'
-function getSpxCredsUp(): Record<string, string> | null {
-  try { const r = localStorage.getItem(SPX_CREDS_KEY_UP); return r ? JSON.parse(r) : null } catch { return null }
-}
 
 
 function SpxWorkPrefFetchButton({ selectedDay, workPref, onData }: { selectedDay: string; workPref: WorkPreferenceData | null; onData: (d: WorkPreferenceData) => void }) {
@@ -779,7 +774,7 @@ function SpxWorkPrefFetchButton({ selectedDay, workPref, onData }: { selectedDay
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const creds = getSpxCredsUp()
+  const creds = getSpxCreds()
 
   const handleFetch = async () => {
     if (!creds) { setError('Configure as credenciais SPX primeiro.'); return }

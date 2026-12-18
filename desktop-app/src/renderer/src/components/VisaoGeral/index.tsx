@@ -9,6 +9,7 @@ import type { Shift } from '../../lib/globalConfig'
 import { routeStore } from '../../lib/routeStore'
 import { getCtPackages, getEhaCache } from '../../lib/planilhas'
 import RotaDetalhe from '../RotaDetalhe'
+import { normalizeVehicle } from '../../lib/vehicle'
 
 // "A-34" → { letter: "A", num: 34 }; null/empty → sorts last
 function compareGaiola(a: string | null, b: string | null): number {
@@ -36,16 +37,6 @@ interface Props {
 
 const SHIFTS: Shift[] = ['AM', 'PM1', 'PM2']
 const SHIFT_COLOR: Record<Shift, string> = { AM: '#fbbf24', PM1: '#60a5fa', PM2: '#f472b6' }
-
-function normalizeVehicle(v?: string | null): string | null {
-  if (!v?.trim()) return null
-  const s = v.trim().toLowerCase()
-  if (s.includes('moto')) return 'MOTO'
-  if (s.includes('fiorino')) return 'FIORINO'
-  if (s.includes('van')) return 'VAN'
-  if (s.includes('passeio')) return 'PASSEIO'
-  return s.toUpperCase()
-}
 
 // Usa o "Tipo de veículo" do relatório de Roteirização por Turno (sem calcular por volume/GG).
 function vehicleRequired(route: LocalRoute): string {

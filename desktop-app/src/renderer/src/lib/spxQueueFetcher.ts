@@ -1,3 +1,4 @@
+import { getSpxCreds, spxPostHeaders } from './spxCommon'
 import { extractLetter, type QueueEntry } from './queueListParser'
 
 // Busca a fila de carregamento (tela "Queue List" do SPX) direto da API, usando a sessão
@@ -5,7 +6,6 @@ import { extractLetter, type QueueEntry } from './queueListParser'
 
 const URL = 'https://spx.shopee.com.br/api/in-station/dock_management/queue/list'
 const PAGE_SIZE = 500
-const CREDS_KEY = 'spx:credentials'
 
 interface SpxQueueItem {
   queue_number: string
@@ -40,9 +40,7 @@ export const SITUATION_LABEL: Record<QueueSituation, string> = {
   done: 'Saiu',
 }
 
-export function getSpxCreds(): Record<string, string> | null {
-  try { const raw = localStorage.getItem(CREDS_KEY); return raw ? JSON.parse(raw) : null } catch { return null }
-}
+export { getSpxCreds }
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -89,18 +87,7 @@ function toEntry(q: SpxQueueItem): QueueEntry {
 }
 
 async function fetchPage(creds: Record<string, string>, pageno: number): Promise<{ total: number; list: SpxQueueItem[] }> {
-  const headers: Record<string, string> = {
-    'accept': 'application/json, text/plain, */*',
-    'app': 'FMS Portal',
-    'content-type': 'application/json;charset=UTF-8',
-    'cookie': creds['cookie'] ?? '',
-    'device-id': creds['device-id'] ?? '',
-    'origin': 'https://spx.shopee.com.br',
-    'referer': 'https://spx.shopee.com.br/',
-    'x-csrftoken': creds['x-csrftoken'] ?? '',
-    'x-sap-ri': creds['x-sap-ri'] ?? '',
-    'x-sap-sec': creds['x-sap-sec'] ?? '',
-  }
+  const headers = spxPostHeaders(creds)
   const body = JSON.stringify({ pageno, count: PAGE_SIZE, queue_type: 2, add_to_queue_time: '', queue_status: '1,2,3,5,4' })
   const raw = await window.electron.ipcRenderer.invoke('spx-post', { url: URL, headers, body }) as string
   let data: { retcode: number; message?: string; data?: { total: number; list: SpxQueueItem[] } }

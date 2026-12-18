@@ -1,3 +1,4 @@
+import { spxPostHeaders } from './spxCommon'
 import type { CallUpAnalysis, DriverCallUpStats, CallUpDayStats, ClusterCallUpStats, FirstCallRoute, FirstCallAnalysis, FirstCallDriverStats, FirstCallDateStats } from './callUpParser'
 import type { Shift } from './globalConfig'
 import { DEFAULT_CONFIG } from './globalConfig'
@@ -58,18 +59,7 @@ async function fetchPage(
   extraFilters: Record<string, unknown> = {},
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/spx_delivery/admin/call_up_tool/notification/list'
-  const headers: Record<string, string> = {
-    'accept': 'application/json, text/plain, */*',
-    'app': 'FMS Portal',
-    'content-type': 'application/json;charset=UTF-8',
-    'cookie': creds['cookie'] ?? '',
-    'device-id': creds['device-id'] ?? '',
-    'origin': 'https://spx.shopee.com.br',
-    'referer': 'https://spx.shopee.com.br/',
-    'x-csrftoken': creds['x-csrftoken'] ?? '',
-    'x-sap-ri': creds['x-sap-ri'] ?? '',
-    'x-sap-sec': creds['x-sap-sec'] ?? '',
-  }
+  const headers = spxPostHeaders(creds)
   const body = JSON.stringify({ pageno, count: PAGE_SIZE, ...extraFilters })
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -69,7 +69,8 @@ const EXCLUDED_REASONS = new Set([
   'Parcel damaged',
 ])
 
-function isExcluded(reason: string): boolean {
+/** Motivo fora da análise (extravio/avaria/não entregar): o pacote não conta como pendência do motorista. */
+export function isExcluded(reason: string): boolean {
   if (!reason || reason === 'Normal') return false
   if (EXCLUDED_REASONS.has(reason)) return true
   if (reason.toLowerCase().includes('parcel')) return true

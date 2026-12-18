@@ -1,6 +1,8 @@
 // Lógica copiada de desktop-app/src/renderer/src/components/NoShowReversion/index.tsx — mantenha as duas em sincronia.
 import type { LocalRoute } from '@/lib/noshowRouteParser'
-import { coversCluster } from '@/lib/clusterMatch'
+import { coversCluster, normCluster } from '@/lib/clusterMatch'
+import { getSpxCreds } from '@/lib/spxCommon'
+import { normalizeVehicle } from '@/lib/vehicle'
 
 // ─── manual blocklist ─────────────────────────────────────────────────────────
 
@@ -23,7 +25,7 @@ export function saveManualBlocks(blocks: ManualBlock[]) {
 
 // ─── SPX integration ──────────────────────────────────────────────────────────
 
-export const SPX_CREDS_KEY = 'spx:credentials'
+export { SPX_CREDS_KEY, getSpxCreds, saveSpxCreds } from '@/lib/spxCommon'
 
 export function parseCurl(curl: string): Record<string, string> {
   const creds: Record<string, string> = {}
@@ -39,14 +41,6 @@ export function parseCurl(curl: string): Record<string, string> {
   const sapSec = curl.match(/x-sap-sec:\s*([^']+?)'[\s\\]*(?:-H|--data|$)/i)
   if (sapSec) creds['x-sap-sec'] = sapSec[1].trim()
   return creds
-}
-
-export function getSpxCreds(): Record<string, string> | null {
-  try { const raw = localStorage.getItem(SPX_CREDS_KEY); return raw ? JSON.parse(raw) : null } catch { return null }
-}
-
-export function saveSpxCreds(creds: Record<string, string>) {
-  localStorage.setItem(SPX_CREDS_KEY, JSON.stringify(creds))
 }
 
 export async function spxReassign(driverId: string, atId: string): Promise<{ ok: boolean; message: string }> {
@@ -94,7 +88,7 @@ export async function spxReassign(driverId: string, atId: string): Promise<{ ok:
   }
 }
 
-export const normCluster = (c: string) => c.trim().toUpperCase().replace(/\s+/g, '')
+export { normCluster } from '@/lib/clusterMatch'
 
 // ─── types ───────────────────────────────────────────────────────────────────
 
@@ -116,21 +110,7 @@ export interface LocalDriver {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-export const INTERIOR_CLUSTERS = new Set([
-  'Abadiania - z', 'Campo Limpo', 'Gameleira de Goias', 'Goianapolis',
-  'Leopoldo de Bulhões', 'Neropolis', 'Nova Veneza', 'Ouro Verde',
-  'Silvania', 'Terezopolis', 'Vianópolis - z',
-])
-
-export function normalizeVehicle(v?: string | null) {
-  if (!v) return null
-  const s = v.trim().toLowerCase()
-  if (s.includes('moto')) return 'MOTO'
-  if (s.includes('fiorino')) return 'FIORINO'
-  if (s.includes('van')) return 'VAN'
-  if (s.includes('passeio')) return 'PASSEIO'
-  return s.toUpperCase()
-}
+export { INTERIOR_CLUSTERS, normalizeVehicle } from '@/lib/vehicle'
 
 export function vehiclePriority(driverV: string | null, routeV: string | null) {
   const d = normalizeVehicle(driverV); const r = normalizeVehicle(routeV)

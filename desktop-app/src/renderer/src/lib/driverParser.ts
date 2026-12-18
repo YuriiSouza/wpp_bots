@@ -1,3 +1,4 @@
+import { parseCsv } from './csv'
 import type { StoredDriver } from './localStore'
 
 /**
@@ -13,26 +14,6 @@ function normalizeSpxId(raw: string): string {
   return trimmed
 }
 
-function parseCsvLine(line: string): string[] {
-  const cols: string[] = []
-  let inQuotes = false
-  let cur = ''
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++ }
-      else inQuotes = !inQuotes
-    } else if (ch === ',' && !inQuotes) {
-      cols.push(cur)
-      cur = ''
-    } else {
-      cur += ch
-    }
-  }
-  cols.push(cur)
-  return cols
-}
-
 function clean(v: string | undefined): string {
   return String(v || '').replace(/^'/, '').trim()
 }
@@ -45,11 +26,10 @@ export interface DriverParseResult {
 }
 
 export function parseDriverCsv(csvText: string): DriverParseResult {
-  const text = csvText.replace(/^﻿/, '') // strip BOM
-  const lines = text.split(/\r?\n/)
-  if (lines.length < 2) return { drivers: [], total: 0, skipped: 0, error: 'CSV vazio.' }
+  const rows = parseCsv(csvText).filter(r => r.some(c => c.trim() !== ''))
+  if (rows.length < 2) return { drivers: [], total: 0, skipped: 0, error: 'CSV vazio.' }
 
-  const headers = parseCsvLine(lines[0]).map(h => h.trim())
+  const headers = rows[0].map(h => h.trim())
   const idx = (name: string) => headers.indexOf(name)
 
   // Validate it's the right file
@@ -65,11 +45,8 @@ export function parseDriverCsv(csvText: string): DriverParseResult {
   const drivers: StoredDriver[] = []
   let skipped = 0
 
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim()
-    if (!line) continue
-
-    const cols = parseCsvLine(line)
+  for (let i = 1; i < rows.length; i++) {
+    const cols = rows[i]
     const get = (name: string) => clean(cols[idx(name)])
 
     const rawId = get('Driver ID')

@@ -1,8 +1,8 @@
+import { getSpxCreds } from './spxCommon'
 // Busca o motorista de cada rota direto no SPX, pela AT (substitui o relatório br_assignment_task).
 // Mesma chamada da tela "Assignment Task" do SPX: uma consulta por AT, com até 3 tentativas.
 
 const DETAIL_URL = 'https://spx.shopee.com.br/spx_delivery/admin/assignment/assignment_task/detail?assignment_task_id='
-const CREDS_KEY = 'spx:credentials'
 const CONCURRENCY = 2 // rajadas disparam o antirrobô do SPX (90309999); mantemos poucas em paralelo
 
 export interface AtDetail {
@@ -88,7 +88,7 @@ async function fetchOne(creds: Record<string, string>, atId: string): Promise<At
 /** Consulta cada AT uma vez. Para tudo se a sessão expirar; outras falhas ficam em `failed`. */
 export async function fetchAtDetails(atIds: string[], onProgress?: (done: number, total: number) => void): Promise<{ details: Map<string, AtDetail>; failed: { atId: string; error: string }[] }> {
   let creds: Record<string, string> | null = null
-  try { creds = JSON.parse(localStorage.getItem(CREDS_KEY) ?? 'null') } catch { /* */ }
+  creds = getSpxCreds()
   if (!creds?.cookie) throw new SpxSessionError('Sessão do SPX não configurada. Cole o cURL em Atribuição › SPX.')
   workingSap = null
   const unique = [...new Set(atIds.filter(Boolean))]

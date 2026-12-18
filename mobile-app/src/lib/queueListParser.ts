@@ -6,6 +6,8 @@
 // ex. "A-15" → letra "A"), a AT e o cluster.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { parseCsv } from './csv'
+
 export interface QueueEntry {
   queueNumber: string
   driverId: string
@@ -37,31 +39,6 @@ export interface QueueParseResult {
   error?: string
 }
 
-// CSV robusto (aspas, vírgulas dentro de aspas, aspas escapadas "")
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let inQuotes = false
-  const s = text.replace(/^﻿/, '')
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]
-    if (inQuotes) {
-      if (c === '"') {
-        if (s[i + 1] === '"') { field += '"'; i++ }
-        else inQuotes = false
-      } else field += c
-    } else {
-      if (c === '"') inQuotes = true
-      else if (c === ',') { row.push(field); field = '' }
-      else if (c === '\r') { /* ignore */ }
-      else if (c === '\n') { row.push(field); rows.push(row); row = []; field = '' }
-      else field += c
-    }
-  }
-  if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row) }
-  return rows
-}
 
 /** "2026-09-12 05:20" ou "05:20" → minutos desde a meia-noite. */
 export function parseTimeToMinutes(raw: string): number | null {

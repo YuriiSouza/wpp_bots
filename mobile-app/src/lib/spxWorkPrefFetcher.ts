@@ -1,3 +1,4 @@
+import { spxPostHeaders } from './spxCommon'
 import type { WorkPreferenceData, DriverAvailability, DaySchedule } from './workPreferenceParser'
 
 const PAGE_SIZE = 500
@@ -30,18 +31,7 @@ async function fetchPage(
   pageno: number,
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/api/driverservice/admin/driver/work_preference/own_fleet/list'
-  const headers: Record<string, string> = {
-    'accept': 'application/json, text/plain, */*',
-    'app': 'FMS Portal',
-    'content-type': 'application/json;charset=UTF-8',
-    'cookie': creds['cookie'] ?? '',
-    'device-id': creds['device-id'] ?? '',
-    'origin': 'https://spx.shopee.com.br',
-    'referer': 'https://spx.shopee.com.br/',
-    'x-csrftoken': creds['x-csrftoken'] ?? '',
-    'x-sap-ri': creds['x-sap-ri'] ?? '',
-    'x-sap-sec': creds['x-sap-sec'] ?? '',
-  }
+  const headers = spxPostHeaders(creds)
   const body = JSON.stringify({ start_time: startTime, end_time: endTime, count: PAGE_SIZE, pageno })
 
   // Route through main process to bypass Chromium's forbidden header restrictions

@@ -1,4 +1,4 @@
-import { spxPostHeaders } from './spxCommon'
+import { spxPost } from './spxClient'
 import type { CallUpAnalysis, DriverCallUpStats, CallUpDayStats, ClusterCallUpStats, FirstCallRoute, FirstCallAnalysis, FirstCallDriverStats, FirstCallDateStats } from './callUpParser'
 import type { Shift } from './globalConfig'
 import { DEFAULT_CONFIG } from './globalConfig'
@@ -53,43 +53,31 @@ function slotToShift(slot: string): Shift | null {
   return null
 }
 
+// Motor único (spxClient): retry, concorrência e pausa antirrobô globais; sessão expirada vira SpxSessionError.
 async function fetchPage(
-  creds: Record<string, string>,
   pageno: number,
   extraFilters: Record<string, unknown> = {},
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/spx_delivery/admin/call_up_tool/notification/list'
-  const headers = spxPostHeaders(creds)
-  const body = JSON.stringify({ pageno, count: PAGE_SIZE, ...extraFilters })
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ipc = (window as any).electron?.ipcRenderer
-  let rawJson: string
-  if (ipc?.invoke) {
-    rawJson = await ipc.invoke('spx-post', { url, headers, body }) as string
-  } else {
-    const res = await fetch(url, { method: 'POST', headers, body })
-    rawJson = await res.text()
-  }
-
-  const data = JSON.parse(rawJson) as { retcode: number; message?: string; data: { total: number; list: SpxNotification[] } }
-  if (data.retcode !== 0) throw new Error(data.message ?? 'Erro SPX Call Up')
+  const data = await spxPost<{ data: { total: number; list: SpxNotification[] } }>(
+    url,
+    { pageno, count: PAGE_SIZE, ...extraFilters },
+  )
   return { total: data.data.total, list: data.data.list ?? [] }
 }
 
 export async function fetchAllSpxCallUp(
-  creds: Record<string, string>,
   extraFilters: Record<string, unknown> = {},
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<SpxNotification[]> {
-  const first = await fetchPage(creds, 1, extraFilters)
+  const first = await fetchPage(1, extraFilters)
   const all: SpxNotification[] = [...first.list]
   onProgress?.(all.length, first.total)
 
   if (first.total > PAGE_SIZE) {
     const remaining = Math.ceil((first.total - PAGE_SIZE) / PAGE_SIZE)
     const pages = await Promise.all(
-      Array.from({ length: remaining }, (_, i) => fetchPage(creds, i + 2, extraFilters)),
+      Array.from({ length: remaining }, (_, i) => fetchPage(i + 2, extraFilters)),
     )
     for (const p of pages) all.push(...p.list)
   }

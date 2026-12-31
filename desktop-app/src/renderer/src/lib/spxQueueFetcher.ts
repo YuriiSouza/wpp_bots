@@ -1,4 +1,5 @@
-import { getSpxCreds, spxPostHeaders } from './spxCommon'
+import { getSpxCreds } from './spxCommon'
+import { spxPost } from './spxClient'
 import { extractLetter, type QueueEntry } from './queueListParser'
 
 // Busca a fila de carregamento (tela "Queue List" do SPX) direto da API, usando a sessão
@@ -86,24 +87,22 @@ function toEntry(q: SpxQueueItem): QueueEntry {
   }
 }
 
-async function fetchPage(creds: Record<string, string>, pageno: number): Promise<{ total: number; list: SpxQueueItem[] }> {
-  const headers = spxPostHeaders(creds)
-  const body = JSON.stringify({ pageno, count: PAGE_SIZE, queue_type: 2, add_to_queue_time: '', queue_status: '1,2,3,5,4' })
-  const raw = await window.electron.ipcRenderer.invoke('spx-post', { url: URL, headers, body }) as string
-  let data: { retcode: number; message?: string; data?: { total: number; list: SpxQueueItem[] } }
-  try { data = JSON.parse(raw) } catch { throw new Error('Resposta inválida do SPX — a sessão pode ter expirado.') }
-  if (data.retcode !== 0) throw new Error(`SPX: ${data.message ?? 'erro'} (a sessão pode ter expirado — cole um cURL novo em Atribuição › SPX)`)
+// Motor único (spxClient): retry, concorrência e pausa antirrobô globais; sessão expirada vira SpxSessionError.
+async function fetchPage(pageno: number): Promise<{ total: number; list: SpxQueueItem[] }> {
+  const data = await spxPost<{ data?: { total: number; list: SpxQueueItem[] } }>(
+    URL,
+    { pageno, count: PAGE_SIZE, queue_type: 2, add_to_queue_time: '', queue_status: '1,2,3,5,4' },
+  )
   return { total: data.data?.total ?? 0, list: data.data?.list ?? [] }
 }
 
 /** Busca a fila inteira do turno atual no SPX. */
 export async function fetchSpxQueue(): Promise<QueueEntry[]> {
-  const creds = getSpxCreds()
-  if (!creds) throw new Error('Sessão do SPX não configurada. Cole o cURL em Atribuição › SPX.')
-  const first = await fetchPage(creds, 1)
+  if (!getSpxCreds()?.cookie) throw new Error('Sessão do SPX não configurada. Cole o cURL em Atribuição › SPX.')
+  const first = await fetchPage(1)
   const all = [...first.list]
   for (let p = 2; all.length < first.total && p <= 20; p++) {
-    const page = await fetchPage(creds, p)
+    const page = await fetchPage(p)
     if (page.list.length === 0) break
     all.push(...page.list)
   }

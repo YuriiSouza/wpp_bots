@@ -34,7 +34,8 @@
 | `src/renderer/src/env.d.ts` | Tipos dessas APIs |
 
 **Canais IPC** (`main/index.ts`):
-- `spx-post` / `spx-get` — chama o SPX pelo `net.fetch` do Chromium (o antirrobô do SPX recusa o `https` do Node com erro **90309999**); se falhar cai no `https` do Node. Remove cabeçalhos proibidos (`FORBIDDEN`). Timeout 30 s (GET 15 s).
+- `spx-post` / `spx-get` — chama o SPX. **Com a janela logada aberta (`spxSignWindow.ts`), a consulta roda DENTRO dela** e o próprio SPX assina cada chamada com um `x-sap-*` novo (resolve o antirrobô **90309999**); se a janela não responder (status 0) cai no `net.fetch` do Chromium (que repete o cURL colado) e, se este falhar, no `https` do Node. Remove cabeçalhos proibidos (`FORBIDDEN`). Timeout 30 s (GET 15 s).
+- `spx-sign-init` / `spx-sign-close` / `spx-sign-status` — abre/renova, fecha e consulta a janela logada que assina (ver `spxSignWindow.ts`). O renderer chama `spx-sign-init` ao salvar o cURL e na abertura do app (se houver sessão), e `spx-sign-close` ao limpar a sessão.
 - `sheets-request` — chamada à API do Sheets com o token do usuário; **lança erro se o Google devolver `error`**.
 - `auth:state | auth:sign-in | auth:sign-out`.
 - `disk:get | disk:set | disk:keys` (síncronos) — arquivos `userData/data/<chave sanitizada>.json`.
@@ -84,6 +85,11 @@ Componentes transversais: `GlobalHeader/` (dia/turno), `AlertaDisponibilidade.ts
 | `planilhas.ts` | Google Sheets | `fetchRoutingSheet` (roteirização + pacotes CT por rota), `fetchEhaBase` (guia "[IR] Base de BRs"), links por dia/turno |
 
 **Integração SPX** (credenciais em `spx:credentials`, montadas a partir de um cURL colado — `spxCurl.ts`, que extrai `cookie`, `x-csrftoken`, `device-id`, `x-sap-ri`, `x-sap-sec`, `user-agent`, `accept-language`):
+
+**Motor único de consulta** `spxClient.ts` (porte da lógica do app `show_results`, `~/dev/show/js/parcel-spx.js`): `spxGet(url)` / `spxPost(url, payload)` passam pelo IPC `spx-get`/`spx-post` com **fila global** (`CONCURRENCY = 2` + intervalo mínimo `gapMs` entre inícios), **pausa antirrobô (90309999) global** (uma consulta recusada faz todas esperarem), **"queima" da assinatura x-sap-*** no 1º bloqueio (de uso único; rearma ao colar cURL novo), até `ATTEMPTS = 4` tentativas com backoff e `spxThrottleStatus()` para a tela. Sessão recusada lança `SpxSessionError` (fonte única; reexportada por `spxAtDetailFetcher`). Cabeçalhos em `spxCommon.ts` (`spxPostHeaders`/`spxGetHeaders`, flag `withSap`). **Todos os fetchers abaixo chamam o motor** (antes cada um repetia sua própria lógica de retry/antirrobô). A gravação `reassign` (§4.5) **não** passa pelo motor: usa cabeçalhos próprios de propósito.
+
+**Janela que assina as consultas** `main/spxSignWindow.ts` (porte de `electron/parcel.js` do `show_results`): o SPX exige assinatura antirrobô (`x-sap-ri`/`x-sap-sec`) **nova a cada requisição**, gerada só pelo JS do site — repetir o cURL reusa uma assinatura de uso único e leva **90309999**. Então abrimos uma `BrowserWindow` logada no SPX (partição `spx` **sem `persist:`** → cookies só na memória, nunca em disco/log) e disparamos cada fetch **dentro da página** (`executeJavaScript`, `credentials:'include'`): o próprio SPX assina. O cookie inicial vem do cURL colado; o usuário pode relogar/renovar a sessão na própria janela (visível). `spxRequest` (main) usa a janela quando ela está pronta e cai no replay do cURL se ela falhar. Existe **só no desktop**.
+
 | Arquivo | Endpoint |
 |---|---|
 | `spxWorkPrefFetcher.ts` | POST `/api/driverservice/admin/driver/work_preference/own_fleet/list` (500/página) |
@@ -346,7 +352,7 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 ### 11.4 Serviços externos
 | Serviço | Quem chama | Timeout | Sem rede / erro |
 |---|---|---|---|
-| SPX (`spx.shopee.com.br`) | `main/index.ts` `spxRequest` | 30 s (GET 15 s) | erro volta à tela; erro de sessão → pedir novo cURL; 90309999 = antirrobô (espaçar chamadas) |
+| SPX (`spx.shopee.com.br`) | `main/index.ts` `spxRequest` (janela logada `spxSignWindow.ts`, fallback `net.fetch`/Node) | 30 s (GET 15 s) | erro volta à tela; erro de sessão → pedir novo cURL / relogar na janela; 90309999 = antirrobô (resolvido pela janela que assina) |
 | Google Sheets | `main` `sheets-request` com token do usuário | 90 s | erro com o motivo do Google; guia com erro não impede as outras; nunca limpa antes de gravar |
 | Google OAuth | `main/googleAuth.ts` | **a verificar** | login falha com mensagem |
 | GitHub Releases | electron-updater | padrão da lib | `updater:error` |
@@ -385,7 +391,10 @@ Regras: o renderer não usa `fetch` direto para SPX/Google (CORS + antirrobô); 
 | `MATCH_BEFORE_MS` / `MATCH_AFTER_MS` | 2 h / 1 min | `lib/dockCamera.ts` | janela da chamada que trouxe o veículo |
 | `DEFAULT_CAMERA_CONFIG` | confiança 0,3; parado 5 s; saída 10 s; atraso 5 min; 30 dias | `lib/dockCamera.ts` | padrões da câmera |
 | `YOLOX_INPUT` / NMS | 416 px / 0,45 | `lib/yolox.ts` | entrada do modelo / sobreposição |
-| `CONCURRENCY` | 2 | `lib/spxAtDetailFetcher.ts` | detalhes de AT em paralelo |
+| `CONCURRENCY` / `ATTEMPTS` | 2 / 4 | `lib/spxClient.ts` | chamadas SPX em paralelo (global) / tentativas por consulta |
+| `timing` (gapMs/retryMs/blockMs) | 700 / 800 / 2500 ms | `lib/spxClient.ts` | intervalo mínimo entre inícios · espera comum · espera antirrobô (× tentativa) |
+| `SDK_WARMUP_MS` / `SIGN_TIMEOUT_MS` | 2500 / 20000 ms | `main/spxSignWindow.ts` | espera o SDK antirrobô do site iniciar após carregar · limite de uma consulta feita dentro da página |
+| `PARTITION` (janela SPX) | `'spx'` (sem `persist:`) | `main/spxSignWindow.ts` | partição de rede em memória: cookies do SPX nunca vão para o disco |
 | `PAGE_SIZE` | 500 (WorkPref, CallUp, fila) / 100 (ForwardOrder, BR assignment) | `lib/spx*Fetcher.ts` | paginação SPX |
 | timeouts SPX | 30 000 / 15 000 ms | `src/main/index.ts` | POST / GET |
 | retries | 3 rodadas (Sem motorista); parar após 2 falhas seguidas (Fiorino) | `NoShowReversion/index.tsx` | gravação no SPX |
@@ -404,9 +413,9 @@ Desktop não tem ESLint configurado (**a verificar**). `mobile-app/CLAUDE.md`/`A
 
 ## 14. Duplicações e pontos de atenção (não corrigidos)
 **Duplicações**
-Resolvidas em dez/2026 (fonte única nos módulos comuns de §2.3): cabeçalhos/sessão do SPX, `normalizeVehicle`, `INTERIOR_CLUSTERS`, `normCluster`, motivos excluídos de pacotes, `LOCAL_ONLY` (o modo demo agora também preserva `spx:header`), leitores de CSV (`driverParser` e `brAssignmentParser` passaram a tratar aspas escapadas), `DateRangePicker` (Dashboard usa o do CallUp, com o calendário em portal), rotas repetidas do backend.
+Resolvidas em dez/2026 (fonte única nos módulos comuns de §2.3): cabeçalhos/sessão do SPX, `normalizeVehicle`, `INTERIOR_CLUSTERS`, `normCluster`, motivos excluídos de pacotes, `LOCAL_ONLY` (o modo demo agora também preserva `spx:header`), leitores de CSV (`driverParser` e `brAssignmentParser` passaram a tratar aspas escapadas), `DateRangePicker` (Dashboard usa o do CallUp, com o calendário em portal), rotas repetidas do backend. **Retry/concorrência/antirrobô dos fetchers SPX** (cada `spx*Fetcher.ts` repetia a lógica): unificados no motor `spxClient.ts` (desktop; porte do `show_results`) — os 5 fetchers passam por ele; só a gravação `reassign` segue com cabeçalhos próprios de propósito. **Antirrobô 90309999** (assinatura `x-sap-*` de uso único no replay do cURL): resolvido no desktop pela janela logada que assina (`spxSignWindow.ts`, dez/2026) — o replay vira só fallback.
 Pendentes:
-1. Cópia desktop ↔ mobile de `lib/` continua (os arquivos estão iguais de novo nos módulos tocados, mas são duas cópias). Unificar exige pacote compartilhado + configurar Metro (`watchFolders`) — **a decidir**. `features/noshow/logic.ts` (mobile) ainda copia regras de `NoShowReversion/index.tsx`.
+1. Cópia desktop ↔ mobile de `lib/` continua (os arquivos estão iguais de novo nos módulos tocados, mas são duas cópias). Unificar exige pacote compartilhado + configurar Metro (`watchFolders`) — **a decidir**. `features/noshow/logic.ts` (mobile) ainda copia regras de `NoShowReversion/index.tsx`. **`spxClient.ts` existe só no desktop** (dez/2026): o mobile ainda tem a lógica de consulta espalhada nos fetchers — replicar quando for mexer no mobile.
 2. Parse de data `DD-MM-YYYY` em `forwardOrderParser`, `brAssignmentParser`, `globalConfig.calcRodizio`, `priorityScore.daysSinceLastRoute` — formatos de saída diferentes; não unificado.
 3. Cabeçalhos da gravação `reassign` (`NoShowReversion`, `features/noshow/logic.ts`) e do detalhe de AT (`spxAtDetailFetcher`, sem `x-sap-*` de propósito) seguem próprios.
 4. `Btn/Chip/Modal` locais em várias telas.

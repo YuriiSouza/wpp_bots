@@ -7,6 +7,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { getAuthState, getValidAccessToken, signIn, signOut } from './googleAuth'
+import { initSignWindow, closeSignWindow, signingFetch, signWindowReady } from './spxSignWindow'
 
 // electron-updater é CommonJS; em ESM o named export vem via default.
 const { autoUpdater } = electronUpdater
@@ -67,6 +68,12 @@ function nodeRequest(url: string, method: 'GET' | 'POST', headers: Record<string
 }
 
 async function spxRequest(url: string, method: 'GET' | 'POST', headers: Record<string, string>, body?: string, timeoutMs = 30000) {
+  // Com a janela logada aberta, a consulta roda DENTRO dela e o SPX assina a chamada (sem 90309999).
+  // status 0 = a janela não respondeu (fechada/sem resposta): cai no replay do cURL abaixo.
+  if (signWindowReady()) {
+    const signed = await signingFetch(url, method, headers, body)
+    if (signed.status !== 0) return signed
+  }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
@@ -96,6 +103,16 @@ ipcMain.handle('spx-post', async (_event, { url, headers, body }: { url: string;
 ipcMain.handle('spx-get', async (_event, { url, headers }: { url: string; headers: Record<string, string> }) => {
   return spxRequest(url, 'GET', headers, undefined, 15000)
 })
+
+// IPC: abre/renova a janela logada que assina as consultas (cookie vindo do cURL colado, só na memória).
+ipcMain.handle('spx-sign-init', async (_event, { cookie }: { cookie: string }) => {
+  try { await initSignWindow(cookie); return { ok: true } }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) } }
+})
+// IPC: fecha a janela e esquece a sessão em memória (usuário limpou a sessão do SPX).
+ipcMain.handle('spx-sign-close', () => { closeSignWindow(); return { ok: true } })
+// IPC: a tela pergunta se a janela que assina está pronta.
+ipcMain.handle('spx-sign-status', () => ({ ready: signWindowReady() }))
 
 
 

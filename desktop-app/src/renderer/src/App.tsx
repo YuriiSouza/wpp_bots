@@ -1,4 +1,5 @@
 import { getSpxCreds, saveSpxCreds, clearSpxCreds } from './lib/spxCommon'
+import { openSpxSignWindow, closeSpxSignWindow } from './lib/spxClient'
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { parseSpxCurl, curlProblem } from './lib/spxCurl'
 import type { AnalysisResult, ParsedRoute } from './lib/types'
@@ -264,6 +265,11 @@ export default function App() {
   useEffect(() => { getAppVersion().then(setAppVersion).catch(() => { /* */ }) }, [])
   // Atualiza a lista de motoristas Fiorino (planilha de validação). Sem login/acesso, mantém a última.
   useEffect(() => { refreshFiorinoIds().catch(() => { /* mantém a última lista conhecida */ }) }, [])
+  // Se já há sessão do SPX salva, abre a janela logada que assina as consultas (evita o antirrobô 90309999).
+  useEffect(() => {
+    const cookie = getSpxCreds()?.['cookie']
+    if (cookie) openSpxSignWindow(cookie).catch(() => { /* a consulta cai no replay do cURL se a janela falhar */ })
+  }, [])
 
   // Menu lateral recolhível (lembra a escolha)
   const [navCollapsed, setNavCollapsed] = useState(() => { try { return localStorage.getItem('ui:nav-collapsed') === '1' } catch { return false } })
@@ -506,12 +512,12 @@ function SpxModal({ onClose, onSaved, onRemoved }: { onClose: () => void; onSave
           <button onClick={onClose} style={{ background: 'transparent', border: '1px solid #2d3048', color: '#e2e8f0', borderRadius: 7, padding: '6px 14px', fontSize: 12, cursor: 'pointer' }}>Cancelar</button>
           <button
             disabled={!curlInput.trim() || !hasMin}
-            onClick={() => { saveSpxCreds(parseCurl(curlInput)); onSaved() }}
+            onClick={() => { const c = parseCurl(curlInput); saveSpxCreds(c); openSpxSignWindow(c['cookie'] ?? ''); onSaved() }}
             style={{ background: '#7c3aed', color: '#fff', border: 'none', borderRadius: 7, padding: '6px 14px', fontSize: 12, fontWeight: 600, cursor: !curlInput.trim() || !hasMin ? 'default' : 'pointer', opacity: !curlInput.trim() || !hasMin ? .45 : 1 }}>
             Salvar credenciais
           </button>
           {hasExisting && (
-            <button onClick={() => { clearSpxCreds(); onRemoved() }}
+            <button onClick={() => { clearSpxCreds(); closeSpxSignWindow(); onRemoved() }}
               style={{ background: 'rgba(239,68,68,.15)', color: '#f87171', border: '1px solid rgba(239,68,68,.3)', borderRadius: 7, padding: '6px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
               Remover
             </button>
@@ -780,7 +786,7 @@ function SpxWorkPrefFetchButton({ selectedDay, workPref, onData }: { selectedDay
     if (!creds) { setError('Configure as credenciais SPX primeiro.'); return }
     setStatus('loading'); setError(null); setProgress(null)
     try {
-      const drivers = await fetchAllSpxWorkPref(creds, selectedDay, 2, (loaded, total) => setProgress({ loaded, total }))
+      const drivers = await fetchAllSpxWorkPref(selectedDay, 2, (loaded, total) => setProgress({ loaded, total }))
       const data = spxDriversToWorkPref(drivers, workPref)
       onData(data)
       setStatus('done')

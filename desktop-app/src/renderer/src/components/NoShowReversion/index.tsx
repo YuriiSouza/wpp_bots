@@ -6,6 +6,7 @@ import { findSwaps, VehicleSwapModal, type SwapPair } from './VehicleSwap'
 import { coversCluster, splitClusters, normCluster } from '../../lib/clusterMatch'
 import { normalizeVehicle, INTERIOR_CLUSTERS } from '../../lib/vehicle'
 import { getSpxCreds, saveSpxCreds, clearSpxCreds } from '../../lib/spxCommon'
+import { openSpxSignWindow, closeSpxSignWindow } from '../../lib/spxClient'
 import type { StoredDriver } from '../../lib/localStore'
 import type { DriverResult } from '../../lib/types'
 import type { ForwardOrderAnalysis } from '../../lib/forwardOrderParser'
@@ -3137,6 +3138,7 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
             onClick={() => {
               const creds = parseCurl(spxCurlInput)
               saveSpxCreds(creds)
+              openSpxSignWindow(creds['cookie'] ?? '') // janela logada que assina as consultas (evita 90309999)
               setSpxConfigured(true)
               setSpxModalOpen(false)
               setSpxCurlInput('')
@@ -3145,6 +3147,7 @@ export default function NoShowReversion({ registry, dsDrivers, forwardOrder, cal
           {spxConfigured && (
             <Btn variant="danger" onClick={() => {
               clearSpxCreds()
+              closeSpxSignWindow()
               setSpxConfigured(false)
               setSpxModalOpen(false)
             }}>Remover</Btn>

@@ -1,4 +1,4 @@
-import { spxPostHeaders } from './spxCommon'
+import { spxPost } from './spxClient'
 import type { WorkPreferenceData, DriverAvailability, DaySchedule } from './workPreferenceParser'
 import { overrideVehicle } from './fiorinoOverride'
 
@@ -25,31 +25,17 @@ interface PageResult {
   list: SpxDriver[]
 }
 
+// Motor único (spxClient): retry, concorrência e pausa antirrobô globais; sessão expirada vira SpxSessionError.
 async function fetchPage(
-  creds: Record<string, string>,
   startTime: number,
   endTime: number,
   pageno: number,
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/api/driverservice/admin/driver/work_preference/own_fleet/list'
-  const headers = spxPostHeaders(creds)
-  const body = JSON.stringify({ start_time: startTime, end_time: endTime, count: PAGE_SIZE, pageno })
-
-  // Route through main process to bypass Chromium's forbidden header restrictions
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const w = window as any
-  console.log('[spxFetcher] window.electron:', !!w.electron, '| ipcRenderer:', !!w.electron?.ipcRenderer, '| spxBridge:', !!w.spxBridge)
-  const ipc = w.electron?.ipcRenderer
-  let rawJson: string
-  if (ipc?.invoke) {
-    rawJson = await ipc.invoke('spx-post', { url, headers, body }) as string
-  } else {
-    const res = await fetch(url, { method: 'POST', headers, body })
-    rawJson = await res.text()
-  }
-
-  const data = JSON.parse(rawJson) as { retcode: number; message?: string; data: { total: number; list: SpxDriver[] } }
-  if (data.retcode !== 0) throw new Error(data.message ?? 'Erro SPX')
+  const data = await spxPost<{ data: { total: number; list: SpxDriver[] } }>(
+    url,
+    { start_time: startTime, end_time: endTime, count: PAGE_SIZE, pageno },
+  )
   return { total: data.data.total, list: data.data.list ?? [] }
 }
 
@@ -85,7 +71,6 @@ function buildSchedule(spxDay: SpxDay): DaySchedule {
 }
 
 export async function fetchAllSpxWorkPref(
-  creds: Record<string, string>,
   startDate: string,
   weeksAhead = 2,
   onProgress?: (loaded: number, total: number) => void,
@@ -93,7 +78,7 @@ export async function fetchAllSpxWorkPref(
   const startTime = dateToTs(startDate)
   const endTime = startTime + weeksAhead * 7 * 86400 - 1
 
-  const first = await fetchPage(creds, startTime, endTime, 1)
+  const first = await fetchPage(startTime, endTime, 1)
   const all: SpxDriver[] = [...first.list]
   onProgress?.(all.length, first.total)
 
@@ -101,7 +86,7 @@ export async function fetchAllSpxWorkPref(
     const remaining = Math.ceil((first.total - PAGE_SIZE) / PAGE_SIZE)
     const pages = await Promise.all(
       Array.from({ length: remaining }, (_, i) =>
-        fetchPage(creds, startTime, endTime, i + 2),
+        fetchPage(startTime, endTime, i + 2),
       ),
     )
     for (const p of pages) all.push(...p.list)

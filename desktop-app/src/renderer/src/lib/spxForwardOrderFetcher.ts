@@ -1,5 +1,5 @@
 import { isExcluded } from './forwardOrderParser'
-import { spxPostHeaders } from './spxCommon'
+import { spxPost } from './spxClient'
 import type { ForwardOrderAnalysis, ForwardPackage, DriverForwardStats, PivotRow } from './forwardOrderParser'
 
 const PAGE_SIZE = 100
@@ -32,35 +32,19 @@ interface PageResult {
   list: ApiOrder[]
 }
 
+// Motor único (spxClient): retry, concorrência e pausa antirrobô globais; sessão expirada vira SpxSessionError.
+// O spxClient já barra retcode != 0; aqui só resta o campo `error`, que este endpoint usa à parte.
 async function fetchPage(
-  creds: Record<string, string>,
   stationId: string,
   pageno: number,
 ): Promise<PageResult> {
   const url = 'https://spx.shopee.com.br/api/fleet_order/order/tracking_list/search'
-  const headers = spxPostHeaders(creds)
-  const body = JSON.stringify({
-    order_status: '2,5',
-    count: PAGE_SIZE,
-    current_station_ids: stationId,
-    page_no: pageno,
-  })
+  const data = await spxPost<{ error?: number; data?: { total?: number; list?: ApiOrder[]; total_count?: number } }>(
+    url,
+    { order_status: '2,5', count: PAGE_SIZE, current_station_ids: stationId, page_no: pageno },
+  )
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ipc = (window as any).electron?.ipcRenderer
-  let rawJson: string
-  if (ipc?.invoke) {
-    rawJson = await ipc.invoke('spx-post', { url, headers, body }) as string
-  } else {
-    const res = await fetch(url, { method: 'POST', headers, body })
-    rawJson = await res.text()
-  }
-
-  const data = JSON.parse(rawJson) as { retcode?: number; error?: number; message?: string; data?: { total?: number; list?: ApiOrder[]; total_count?: number } }
-
-  // This endpoint returns error/retcode differently from others
   if (data.error && data.error !== 0) throw new Error(`Erro SPX Forward Order: ${data.error}`)
-  if (data.retcode !== undefined && data.retcode !== 0) throw new Error(data.message ?? 'Erro SPX Forward Order')
 
   const list = data.data?.list ?? []
   const total = data.data?.total ?? data.data?.total_count ?? list.length
@@ -76,11 +60,10 @@ async function fetchPage(
 }
 
 export async function fetchAllSpxForwardOrder(
-  creds: Record<string, string>,
   stationId: string,
   onProgress?: (loaded: number, total: number) => void,
 ): Promise<ForwardOrderAnalysis> {
-  const first = await fetchPage(creds, stationId, 1)
+  const first = await fetchPage(stationId, 1)
   const all: ApiOrder[] = [...first.list]
   onProgress?.(all.length, first.total)
 
@@ -89,7 +72,7 @@ export async function fetchAllSpxForwardOrder(
     // Sequential — this endpoint's x-sap-sec token may reject concurrent requests
     for (let page = 2; page <= totalPages; page++) {
       try {
-        const p = await fetchPage(creds, stationId, page)
+        const p = await fetchPage(stationId, page)
         all.push(...p.list)
         onProgress?.(all.length, first.total)
       } catch (err) {
